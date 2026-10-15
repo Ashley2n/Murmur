@@ -1,0 +1,47 @@
+# Copy to ~/Murmur-Data/config.toml and edit.
+# Top-level keys must come before the first [section].
+clients = ["Acme", "Personal Client B"]
+
+[paths]
+vault = "/Users/aa/Documents/03-Resources/MyVault"
+vault_meetings_subdir = "02-Areas/Meetings"
+data_root = "~/Murmur-Data"
+# Uncomment once Google Drive for Desktop is installed:
+# synced_inbox = "~/Library/CloudStorage/GoogleDrive-<account>/My Drive/Murmur/Inbox"
+# drive_clients_root = "~/Library/CloudStorage/GoogleDrive-<account>/My Drive/Clients"
+
+[transcription]
+model = "mlx-community/whisper-large-v3-turbo"
+language = "en"                         # or "auto"
+
+[providers]
+default = "openrouter"
+fallback_order = ["claude_cli", "local"]
+
+[providers.openrouter]
+model = "<openrouter-model-id>"         # chosen in M1, recorded in ADR-016
+context_tokens = 200000
+
+[providers.local]
+model = "qwen2.5:7b-instruct"           # pick at M3 based on RAM
+context_tokens = 16384
+
+[providers.claude_cli]
+enabled = false                         # M4
+context_tokens = 200000
+
+[retry]
+max_attempts = 3
+base_delay_s = 2
+
+[retention]
+audio_days = 30
+
+[worker]
+poll_interval_s = 3
+stable_seconds = 5
+waiting_retry_minutes = 10
+notifications = true
+
+[ui]
+consent_banner = true
