@@ -66,7 +66,7 @@ murmur/
 │   │   ├── watcher.py              # watchdog on inbox folders, size-stable check
 │   │   ├── jobs.py                 # queue, state machine, resume logic
 │   │   ├── meeting.py              # meeting folder + meeting.json model
-│   │   ├── transcribe.py           # mlx-whisper wrapper, merge, echo dedupe
+│   │   ├── transcribe.py           # mlx-whisper wrapper, numpy loudness gate, merge, echo dedupe
 │   │   ├── summarize.py            # prompt build, chunking, JSON repair/validate
 │   │   ├── providers/              # base.py, openrouter.py, ollama.py, claude_cli.py, router.py
 │   │   ├── render.py               # Jinja2 note rendering, slugging, vault write
@@ -135,7 +135,7 @@ Rewritten from scratch (the old Transcriber code is unavailable): the Whisper wr
 
 ### 4.2 Ingestion
 - watchdog events on the three inbox paths. For a **folder** (client handoff), process it as one meeting. For a **loose file**, wait until its size is stable for 5 s, then create `meetings/<id>/` and move the file in as `audio.<ext>`.
-- Video → `ffmpeg -i in.mp4 -vn -ac 1 -ar 16000 audio.m4a`.
+- Video (`.mp4`, `.mov`, `.webm`) is kept as is and transcribed like audio: mlx-whisper's own `ffmpeg` decode keeps one mono 16 kHz audio channel, so there is no separate extraction step (spec 0001, FR-ING-02).
 - Dedupe by SHA-256 of the audio, kept in `meetings/index.json`.
 - The confidential flag comes from the sidecar, or from the source path being `inbox/confidential/`. **The path wins if they disagree** (fail-safe).
 
@@ -170,6 +170,13 @@ Base: `http://127.0.0.1:8765`, header `Authorization: Bearer <token>` (token sto
 
 ### 6.1 Engine
 `mlx-whisper` with `mlx-community/whisper-large-v3-turbo`, `word_timestamps=False`, language from config (`en`, or `auto`). The model is downloaded once to `~/.cache/huggingface`; after that there's no network use.
+
+`murmur/transcribe.py` (spec 0001): `transcribe_audio_file(audio_path, transcription_settings)` returns a `Transcript`; `write_transcript_files(transcript, folder)` saves it atomically.
+
+- **Decode once**: mlx-whisper's `load_audio` (ffmpeg, 16 kHz mono) decodes the file, and the same samples go to the gate and to Whisper.
+- **Loudness gate** (before Whisper): fewer than 2.0 s of 30 ms frames louder than -45 dBFS → `TranscriptionFailed(reason="no_speech")`, and Whisper never runs. `large-v3-turbo` reports `no_speech_prob` 0.0 even on silence and transcribes it as "Thank you.", so loudness is the real silence check (FR-TRN-06, spec 0001 *Silence rule*). Uses `numpy`.
+- **Segment filter** (after Whisper, a backstop for other configurable models): drop a segment when `no_speech_prob > 0.6` or its text is blank, then sort by `start`. Nothing left → `no_speech`. Either way silence never reaches the LLM. Other reasons: `audio_unreadable`, `ffmpeg_missing`, `model_unavailable`.
+- **`Transcript` shape** (`transcript.json`, unknown keys rejected): `transcription_model`, `language` (detected or configured), `speaker_labels`, and `segments: [{start, end, text, speaker}]`, where `speaker` is `null` for single track and `"Me"` / `"Them"` after the merge (6.2).
 
 ### 6.2 Merge (two tracks)
 1. Transcribe `me.m4a` and `them.m4a` separately → segment lists `[{start, end, text}]`.

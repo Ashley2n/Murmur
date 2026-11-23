@@ -16,7 +16,7 @@ _This file is the ticket list ([ADR-017](../adr.md#adr-017-planning-docs-and-tic
 | A | Config loading (M1.1) | Foundation | existing |
 | 1 | Machine setup | Foundation | planned |
 | 2 | Coding standards & tooling | Foundation | in-progress |
-| 3 | Transcription (M1.2) | Slice 1: M1 | planned |
+| 3 | Transcription (M1.2) | Slice 1: M1 | in-progress |
 | 4 | Summarize with OpenRouter (M1.3) | Slice 1: M1 | planned |
 | 5 | Render the vault note (M1.4) | Slice 1: M1 | planned |
 | 6 | `murmur process` end to end (M1.5) | Slice 1: M1 | planned |
@@ -54,10 +54,19 @@ Your global standards, mapped to Murmur's Python rules, plus lint and format too
 
 M1 *Done when* ([PRD](../prd.md) §8): a Windows recording dropped into the synced inbox appears as a note in `02-Areas/Meetings/` with no manual steps.
 
-### 3. Transcription (M1.2)
-Turn one audio or video file into a timestamped transcript on device with mlx-whisper (single track; Me/Them is feature 13). Design in SDD §6.1 and §6.4.
-**Done when:** FR-TRN-01, FR-TRN-04, FR-TRN-05, FR-TRN-06 and FR-ING-02 (video audio extracted with ffmpeg) pass their SRS acceptance checks.
-- [ ] Build it: `/develop transcription`
+### 3. Transcription (M1.2) · in-progress
+Turn one audio or video file into a timestamped transcript on device with mlx-whisper (single track; Me/Them is feature 13).
+**Done when:** FR-TRN-01, FR-TRN-04, FR-TRN-05, FR-TRN-06 and FR-ING-02 pass their SRS acceptance checks (spec 0001 AC-1 to AC-9).
+- [x] Design it (spec): `/architect transcription` (2026-11-22)
+- [x] Build it: `/develop transcription` (2026-11-22)
+   - [x] Dependency, pytest markers and no network guard (AC-8)
+   - [x] `Transcript` / `Segment` models, `TranscriptionFailed`, and `transcribe_audio_file` with a fake Whisper (AC-1, AC-2, AC-4, AC-5, AC-7)
+   - [x] `write_transcript_files`: atomic JSON + Markdown (AC-6, AC-7)
+   - [x] Loudness gate before Whisper (NumPy), decoded once and passed to Whisper (AC-3, AC-4, AC-5) (2026-11-22)
+   - [x] Opt in real model tests: m4a, mp4, silence, noise, room noise, quiet speech, offline rerun; SDD §2, §4.2 and §6.1 updated (AC-1, AC-3, AC-4, AC-9) (2026-11-22)
+- [x] Verify it: `/check verify transcription` (2026-11-22, PASS; real recording steps run on generated stand-ins by Ashley's call)
+- [ ] Test it: `/test transcription`
+spec [0001](../specs/0001-transcription/index.md) · verify [steps](../specs/0001-transcription/verify.md) · code in `backend/src/murmur/transcribe.py` · silence rule updated 2026-11-22 (loudness gate) · AC-4 quiet speech fixture settled 2026-11-22 (sentence said twice, `say -v Samantha`)
 
 ### 4. Summarize with OpenRouter (M1.3) · needs a decision
 Build the prompt from `prompts/general.md`, call OpenRouter, repair and validate the JSON. Design in SDD §7.1, §7.3, §7.5.

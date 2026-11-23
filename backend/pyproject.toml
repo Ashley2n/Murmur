@@ -8,6 +8,8 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "mlx-whisper>=0.4.3",
+    "numpy>=2.5.5",
     "pydantic>=2.14.1",
 ]
 
@@ -21,4 +23,11 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+]
+
+[tool.pytest.ini_options]
+# R9, AC-8: the default run never loads a Whisper model; real model tests are opt in.
+addopts = "--strict-markers -m 'not real_model'"
+markers = [
+    "real_model: loads the real Whisper model (slow, first run downloads it); run with `uv run pytest -m real_model`",
 ]
