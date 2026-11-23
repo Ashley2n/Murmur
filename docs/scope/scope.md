@@ -17,7 +17,7 @@ _This file is the ticket list ([ADR-017](../adr.md#adr-017-planning-docs-and-tic
 | 1 | Machine setup | Foundation | planned |
 | 2 | Coding standards & tooling | Foundation | in-progress |
 | 3 | Transcription (M1.2) | Slice 1: M1 | done |
-| 4 | Summarize with OpenRouter (M1.3) | Slice 1: M1 | planned |
+| 4 | Summarize with OpenRouter (M1.3) | Slice 1: M1 | in-progress |
 | 5 | Render the vault note (M1.4) | Slice 1: M1 | planned |
 | 6 | `murmur process` end to end (M1.5) | Slice 1: M1 | planned |
 | 7 | Meeting folders and jobs (M1.6) | Slice 1: M1 | planned |
@@ -68,10 +68,18 @@ Turn one audio or video file into a timestamped transcript on device with mlx-wh
 - [x] Test it: `/test transcription` (2026-11-22, 67 passed, 7 real model deselected)
 spec [0001](../specs/0001-transcription/index.md) · verify [steps](../specs/0001-transcription/verify.md) · code in `backend/src/murmur/transcribe.py` · silence rule updated 2026-11-22 (loudness gate) · AC-4 quiet speech fixture settled 2026-11-22 (sentence said twice, `say -v Samantha`)
 
-### 4. Summarize with OpenRouter (M1.3) · needs a decision
+### 4. Summarize with OpenRouter (M1.3) · in-progress
 Build the prompt from `prompts/general.md`, call OpenRouter, repair and validate the JSON. Design in SDD §7.1, §7.3, §7.5.
 **Done when:** FR-SUM-01, FR-SUM-02, FR-SUM-04, FR-PRV-01, FR-PRV-02, FR-PRV-05 and NFR-05 (key in the Keychain) pass. Chunking (FR-SUM-03) waits for feature 14.
-- [ ] Design it (spec): `/architect summarize with openrouter` (decides the OpenRouter model, recorded as ADR-016)
+- [x] Design it (spec): `/architect summarize with openrouter` (2026-11-22; model recorded as ADR-016: `anthropic/claude-haiku-5.5`)
+- [ ] Build it: `/develop summarize with openrouter`
+   - [ ] Config, dependencies, test markers and `murmur set-key openrouter` (AC-6, AC-10, AC-13)
+   - [ ] Template, provider, router and a real summary end to end, gated by the `real_network` test (AC-1, AC-2, AC-4, AC-5, AC-7, AC-9, AC-12)
+   - [ ] Hardening: JSON repair and corrective turn, retries and error mapping, `too_long` (AC-3, AC-8, AC-11)
+   - [ ] ADR-016 check and SDD §2, §7.1, §9 updates (AC-2, AC-5, AC-6)
+- [ ] Verify it: `/check verify summarize with openrouter`
+- [ ] Test it: `/test summarize with openrouter`
+spec [0002](../specs/0002-summarize-openrouter/index.md) · decision [ADR-016](../adr.md#adr-016-openrouter-and-ollama-model-choice)
 
 ### 5. Render the vault note (M1.4)
 Render `summary.json` into a Markdown note with the vault's frontmatter using Jinja2, and write it atomically. Design in SDD §8.1.

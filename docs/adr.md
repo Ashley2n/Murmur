@@ -194,7 +194,15 @@ Each ADR follows: Context → Decision → Alternatives considered → Consequen
 
 ## ADR-016: OpenRouter and Ollama model choice
 
-**Status**: Reserved, not decided yet. Needed before M1.3 (the OpenRouter model) and M3 (the local model). `backend/config.example.toml` already points here.
+**Status**: OpenRouter part Accepted, 2026-11-22 (Ashley, in an `/architect` session, spec [0002](specs/0002-summarize-openrouter/index.md)). Local model part still reserved, needed before M3.
+
+**Context**: M1.3 needs a default OpenRouter model for meeting summaries. Budget: under $5/month at ~30 meetings (NFR-09), typically 10k to 30k input tokens and ~1.5k output tokens per meeting. Faithful, factual summaries and reliable JSON matter most. The model lives in config (FR-PRV-02), so this is a default, not a lock in.
+
+**Decision**: `anthropic/claude-haiku-5.5` as `[providers.openrouter] model`. Slug and price are confirmed on openrouter.ai, and proven by the `real_network` test, before use (spec 0002 build task 1).
+
+**Alternatives considered**: Claude Sonnet 5.5 (best quality, ~$2.25/month, close to the cap on long meetings, the upgrade path). Gemini 3.8 Flash (cheap; context and JSON support unverified). DeepSeek V4 Flash (cheapest; data policy unchecked for client text). Qwen3.8 Flash (cheap; details unverified). Comparison table in [spec 0002 rationale](specs/0002-summarize-openrouter/rationale.md).
+
+**Consequences**: About $0.11 to $1.13 a month (the price sources conflict), so at least 4x headroom for retries and summarizing again. If summaries feel thin, switch to Sonnet 5.5 in `config.toml`; no code changes.
 
 ---
 
