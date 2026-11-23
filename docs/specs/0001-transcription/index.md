@@ -1,7 +1,7 @@
 # 0001. Single track transcription with mlx-whisper
 
 **Date**: 2026-11-22
-**Status**: In Progress
+**Status**: Accepted
 
 _Decision history (context, options, rationale, references) is in [rationale.md](rationale.md); verify steps are in [verify.md](verify.md)._
 

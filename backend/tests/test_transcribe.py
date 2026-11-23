@@ -189,6 +189,32 @@ def test_ac4_only_silence_hallucinations_raises_no_speech(audio_file):
     assert failure.value.detail == f"{audio_file}: no speech left after filtering"
 
 
+def test_ac4_whisper_returning_no_segments_raises_no_speech(audio_file):
+    with pytest.raises(TranscriptionFailed) as failure:
+        transcribe_audio_file(audio_file, TranscriptionConfig(), run_whisper=FakeWhisper([]), decode_audio=FakeDecoder())
+
+    assert failure.value.reason == "no_speech"
+
+
+@pytest.mark.parametrize(
+    "decoder, fake",
+    [
+        (FakeDecoder(), FakeWhisper([whisper_segment(0.0, 1.0, "Hi.")])),
+        (FakeDecoder(silence(30.0)), FakeWhisper()),
+        (FakeDecoder(), FakeWhisper([whisper_segment(0.0, 1.0, " Thank you.", no_speech_prob=0.9)])),
+    ],
+    ids=["success", "gate-fails", "filter-fails"],
+)
+def test_ac4_transcribing_writes_no_file_next_to_the_recording(audio_file, decoder, fake):
+    # R1: transcribe_audio_file only returns; writing is write_transcript_files' job.
+    try:
+        transcribe_audio_file(audio_file, TranscriptionConfig(), run_whisper=fake, decode_audio=decoder)
+    except TranscriptionFailed:
+        pass
+
+    assert list(audio_file.parent.iterdir()) == [audio_file]
+
+
 def test_ac4_drops_silence_and_blank_segments_keeps_the_rest(audio_file):
     fake = FakeWhisper(
         [
@@ -229,6 +255,16 @@ def test_ac5_missing_file_is_audio_unreadable(tmp_path):
 
     assert failure.value.reason == "audio_unreadable"
     assert str(missing) in failure.value.detail
+    assert decoder.calls == []
+
+
+def test_ac5_folder_instead_of_file_is_audio_unreadable(tmp_path):
+    decoder = FakeDecoder()
+
+    with pytest.raises(TranscriptionFailed) as failure:
+        transcribe_audio_file(tmp_path, TranscriptionConfig(), run_whisper=FakeWhisper(), decode_audio=decoder)
+
+    assert failure.value.reason == "audio_unreadable"
     assert decoder.calls == []
 
 
@@ -309,7 +345,18 @@ def test_ac5_other_runtime_errors_are_reraised_unchanged(audio_file, decode_erro
     assert raised.value is error
 
 
-# --- count_loud_seconds (the loudness gate) ------------------------------------------
+def test_ac5_file_not_found_from_whisper_is_not_mistaken_for_a_download_error(audio_file):
+    # LocalEntryNotFoundError subclasses FileNotFoundError; the parent class must not be caught.
+    error = FileNotFoundError("weights.npz")
+    fake = FakeWhisper(error=error)
+
+    with pytest.raises(FileNotFoundError) as raised:
+        transcribe_audio_file(audio_file, TranscriptionConfig(), run_whisper=fake, decode_audio=FakeDecoder())
+
+    assert raised.value is error
+
+
+# --- count_loud_seconds (the loudness gate)------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -361,6 +408,15 @@ def test_ac7_json_round_trips(tmp_path):
     assert Transcript.model_validate_json((tmp_path / "transcript.json").read_text(encoding="utf-8")) == transcript
 
 
+def test_ac7_non_ascii_text_round_trips_as_utf8(tmp_path):
+    transcript = make_transcript([Segment(start=0.0, end=2.0, text="Zoë says 你好 👋", speaker=None)])
+
+    write_transcript_files(transcript, tmp_path)
+
+    assert Transcript.model_validate_json((tmp_path / "transcript.json").read_bytes()) == transcript
+    assert (tmp_path / "transcript.md").read_bytes().decode("utf-8") == "**[00:00:00]** Zoë says 你好 👋\n"
+
+
 def test_ac7_rejects_unknown_key():
     data = make_transcript().model_dump()
     data["no_speech_prob"] = 0.1
@@ -379,8 +435,17 @@ def test_ac7_rejects_unknown_key():
         ([{"start": -1.0, "end": 1.0, "text": "A", "speaker": None}], "greater than or equal"),
         ([{"start": 0.0, "end": 1.0, "text": "  ", "speaker": None}], "stripped and non-empty"),
         ([{"start": 0.0, "end": 1.0, "text": "A", "speaker": "Me"}], "speaker"),
+        ([{"start": 0.0, "end": 1.0, "text": "A", "speaker": "Bob"}], "speaker"),
     ],
-    ids=["empty", "unsorted", "end-before-start", "negative-start", "blank-text", "speaker-without-labels"],
+    ids=[
+        "empty",
+        "unsorted",
+        "end-before-start",
+        "negative-start",
+        "blank-text",
+        "speaker-without-labels",
+        "unknown-speaker",
+    ],
 )
 def test_ac7_hand_edited_bad_file_fails_on_read(bad_segments, message):
     data = make_transcript().model_dump()
@@ -407,6 +472,21 @@ def test_ac6_writes_json_and_markdown_and_no_tmp(tmp_path):
         "**[00:00:00]** Hello there.\n**[01:02:05]** Two lines.\n"
     )
     assert sorted(p.name for p in tmp_path.iterdir()) == ["transcript.json", "transcript.md"]
+
+
+@pytest.mark.parametrize(
+    "start, text, expected_line",
+    [
+        (59.99, "Almost a minute.", "**[00:00:59]** Almost a minute."),
+        (35999.9, "Late.", "**[09:59:59]** Late."),
+        (1.0, "Windows\r\nline end.", "**[00:00:01]** Windows line end."),
+    ],
+    ids=["rounds-down-not-up", "ten-hours-minus-a-bit", "crlf-flattened"],
+)
+def test_ac6_markdown_line_format(tmp_path, start, text, expected_line):
+    write_transcript_files(make_transcript([Segment(start=start, end=start + 1, text=text, speaker=None)]), tmp_path)
+
+    assert (tmp_path / "transcript.md").read_text(encoding="utf-8") == expected_line + "\n"
 
 
 def test_ac6_markdown_shows_speaker_when_labelled(tmp_path):
@@ -447,6 +527,36 @@ def test_ac6_failed_write_removes_both_tmp_files_and_reraises(tmp_path, monkeypa
         write_transcript_files(make_transcript(), tmp_path)
 
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_ac6_failure_before_any_rename_keeps_the_previous_transcript(tmp_path, monkeypatch):
+    (tmp_path / "transcript.json").write_text("previous run")
+    real_write_text = Path.write_text
+
+    def fail_on_markdown_tmp(self, *args, **kwargs):
+        if self.name == "transcript.md.tmp":
+            raise OSError("disk full")
+        return real_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", fail_on_markdown_tmp)
+
+    with pytest.raises(OSError, match="disk full"):
+        write_transcript_files(make_transcript(), tmp_path)
+
+    assert (tmp_path / "transcript.json").read_text() == "previous run"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_ac6_ctrl_c_during_write_removes_tmp_files_and_reraises(tmp_path, monkeypatch):
+    def interrupted(source, target):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(transcribe_module.os, "replace", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
+        write_transcript_files(make_transcript(), tmp_path)
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_ac6_missing_output_folder_raises(tmp_path):
