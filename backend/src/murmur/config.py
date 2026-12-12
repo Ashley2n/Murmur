@@ -8,6 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DEFAULT_CONFIG_PATH = Path("~/Murmur-Data/config.toml")
 
+# NFR-05: API keys live only in the macOS Keychain, under this service with the provider name as account.
+KEYCHAIN_SERVICE = "murmur"
+
 # Folders that sync to the cloud. Confidential data must never live under these (FR-CONF-03).
 SYNCED_FOLDER_MARKERS = (
     "Library/CloudStorage",
@@ -66,6 +69,9 @@ class ProviderConfig(Section):
     model: str | None = None
     context_tokens: int = Field(gt=0)
     enabled: bool = True
+    # FR-PRV-02: read timeout per request and the reply token cap both live in config, not code.
+    timeout_s: float = Field(default=120, gt=0)
+    max_output_tokens: int = Field(default=8000, gt=0)
 
 
 class ProvidersConfig(Section):

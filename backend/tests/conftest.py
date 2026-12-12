@@ -1,15 +1,50 @@
 import socket
 
+import keyring
+import keyring.backend
 import pytest
+
+# Tests carrying one of these markers talk to the real world on purpose (opt in, R9).
+REAL_MARKERS = ("real_model", "real_network")
+
+
+def is_real_test(request) -> bool:
+    return any(request.node.get_closest_marker(marker) for marker in REAL_MARKERS)
 
 
 @pytest.fixture(autouse=True)
 def block_network(request, monkeypatch):
-    """R9, AC-8: unit tests never touch the network. Only `real_model` tests may connect."""
-    if request.node.get_closest_marker("real_model"):
+    """R9, spec 0002 AC-13: unit tests never touch the network. Only real tests may connect."""
+    if is_real_test(request):
         return
 
     def refuse_connect(self, *args, **kwargs):
-        raise RuntimeError("Network access in a unit test (R9). Mark it `real_model` if it is meant to.")
+        raise RuntimeError(
+            "Network access in a unit test (R9). Mark it `real_model` or `real_network` if it is meant to."
+        )
 
     monkeypatch.setattr(socket.socket, "connect", refuse_connect)
+
+
+class RefuseKeychain(keyring.backend.KeyringBackend):
+    """Stands in for the macOS Keychain so a test that forgot to fake it fails loudly (AC-13)."""
+
+    priority = 1
+
+    def _refuse(self, *args, **kwargs):
+        raise RuntimeError("Keychain access in a unit test (R9). Inject a fake keyring or `get_password`.")
+
+    get_password = set_password = delete_password = _refuse
+
+
+@pytest.fixture(autouse=True)
+def block_keychain(request):
+    """R7, spec 0002 AC-13: the default run never reads or writes the real Keychain."""
+    if is_real_test(request):
+        yield
+        return
+
+    previous = keyring.get_keyring()
+    keyring.set_keyring(RefuseKeychain())
+    yield
+    keyring.set_keyring(previous)

@@ -19,8 +19,10 @@ default = "openrouter"
 fallback_order = ["claude_cli", "local"]
 
 [providers.openrouter]
-model = "<openrouter-model-id>"         # chosen in M1, recorded in ADR-016
+model = "anthropic/claude-haiku-5.5"    # ADR-016; slug checked on openrouter.ai 2026-11-22
 context_tokens = 200000
+timeout_s = 120                         # read timeout per request, seconds
+max_output_tokens = 8000                # reply cap; also subtracted from the too_long budget
 
 [providers.local]
 model = "qwen2.5:7b-instruct"           # pick at M3 based on RAM

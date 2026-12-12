@@ -69,6 +69,42 @@ def test_language_auto_becomes_none(tmp_path):
     assert load_settings(path).transcription.language is None
 
 
+def test_fr_prv_02_openrouter_settings_come_from_config(tmp_path):
+    openrouter = load_settings(write_config(tmp_path)).providers.get("openrouter")
+
+    assert openrouter.model == "anthropic/claude-haiku-5.5"
+    assert openrouter.context_tokens == 200000
+    assert openrouter.timeout_s == 120
+    assert openrouter.max_output_tokens == 8000
+
+
+def test_fr_prv_02_provider_timeout_and_output_cap_have_defaults(tmp_path):
+    local = load_settings(write_config(tmp_path)).providers.get("local")
+
+    assert local.timeout_s == 120
+    assert local.max_output_tokens == 8000
+
+
+def test_fr_prv_02_changing_model_in_config_changes_setting(tmp_path):
+    path = write_config(
+        tmp_path, 'model = "anthropic/claude-haiku-5.5"', 'model = "anthropic/claude-sonnet-5.5"'
+    )
+
+    assert load_settings(path).providers.get("openrouter").model == "anthropic/claude-sonnet-5.5"
+
+
+@pytest.mark.parametrize(
+    ("line", "field"),
+    [("timeout_s = 120", "timeout_s = 0"), ("max_output_tokens = 8000", "max_output_tokens = -1")],
+)
+def test_fr_prv_02_rejects_non_positive_timeout_or_output_cap(tmp_path, line, field):
+    path = write_config(tmp_path, line, field)
+    settings = load_settings(path)
+
+    with pytest.raises(ValidationError, match=field.split(" ")[0]):
+        settings.providers.get("openrouter")
+
+
 def test_missing_provider_section_raises_key_error(tmp_path):
     settings = load_settings(write_config(tmp_path))
 
