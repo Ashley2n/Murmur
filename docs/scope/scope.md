@@ -71,7 +71,7 @@ spec [0001](../specs/0001-transcription/index.md) · verify [steps](../specs/000
 ### 4. Summarize with OpenRouter (M1.3) · in-progress
 Build the prompt from `prompts/general.md`, call OpenRouter, repair and validate the JSON. Design in SDD §7.1, §7.3, §7.5.
 **Done when:** FR-SUM-01, FR-SUM-02, FR-SUM-04, FR-PRV-01, FR-PRV-02, FR-PRV-05 and NFR-05 (key in the Keychain) pass. Chunking (FR-SUM-03) waits for feature 14.
-- [x] Design it (spec): `/architect summarize with openrouter` (2026-11-22; model recorded as ADR-016: `anthropic/claude-haiku-5.5`)
+- [x] Design it (spec): `/architect summarize with openrouter` (2026-11-22; model recorded as ADR-016: `anthropic/claude-haiku-5.5`; ADR-018, 2026-12-12: `openrouter/free` until M1 works end to end)
 - [ ] Build it: `/develop summarize with openrouter`
    - [x] Config, dependencies, test markers and `murmur set-key openrouter` (AC-6, AC-10, AC-13)
    - [x] Template, provider, router and a real summary end to end, gated by the `real_network` test (AC-1, AC-2, AC-4, AC-5, AC-7, AC-9, AC-12) (2026-11-23)

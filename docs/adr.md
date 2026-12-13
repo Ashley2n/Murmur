@@ -194,7 +194,7 @@ Each ADR follows: Context → Decision → Alternatives considered → Consequen
 
 ## ADR-016: OpenRouter and Ollama model choice
 
-**Status**: OpenRouter part Accepted, 2026-11-22 (Ashley, in an `/architect` session, spec [0002](specs/0002-summarize-openrouter/index.md)). Local model part still reserved, needed before M3.
+**Status**: OpenRouter part Accepted, 2026-11-22 (Ashley, in an `/architect` session, spec [0002](specs/0002-summarize-openrouter/index.md)); deferred until M1 works end to end by [ADR-018](#adr-018-build-m1-on-openrouters-free-models-router), 2026-12-12. Local model part still reserved, needed before M3.
 
 **Context**: M1.3 needs a default OpenRouter model for meeting summaries. Budget: under $5/month at ~30 meetings (NFR-09), typically 10k to 30k input tokens and ~1.5k output tokens per meeting. Faithful, factual summaries and reliable JSON matter most. The model lives in config (FR-PRV-02), so this is a default, not a lock in.
 
@@ -217,3 +217,17 @@ Each ADR follows: Context → Decision → Alternatives considered → Consequen
 **Alternatives considered**: Copying into the repo and keeping both: the copies drift. Keeping the vault canonical: the skills can't read it. Mirroring tickets into the vault README for the dashboard: a second list to keep in sync (Ashley chose scope only). GitHub Issues: a third place, and it needs the repo pushed.
 
 **Consequences**: One source of truth, versioned with the code. Murmur no longer shows on the Obsidian dashboard. Obsidian wikilinks became normal Markdown links. Project-level decisions stay in this file. Per-feature decisions go in `docs/specs/`, so no separate `docs/decisions.md` is needed.
+
+---
+
+## ADR-018: Build M1 on OpenRouter's Free Models Router
+
+**Status**: Accepted, 2026-12-12 (Ashley, in a Claude Code session; switch point chosen 2026-12-13). Defers the OpenRouter part of [ADR-016](#adr-016-openrouter-and-ollama-model-choice) until M1 works end to end.
+
+**Context**: Features 4 to 9 will send many test summaries while the pipeline is being built. Ashley wants that to cost nothing. OpenRouter offers `openrouter/free`, which picks a free model at random for each request, choosing only from models that support what the request needs ([Free Models Router](https://openrouter.ai/docs/guides/routing/routers/free-router)). The `real_network` test passed with it on 2026-12-12, but took 6 min 44 s; the Haiku run took seconds.
+
+**Decision**: `[providers.openrouter] model = "openrouter/free"` in `config.toml` and `config.example.toml` until M1's *Done when* passes end to end (scope feature 9 done). Then try `anthropic/claude-haiku-5.5` (ADR-016) and record the outcome as a new ADR.
+
+**Alternatives considered**: `anthropic/claude-haiku-5.5` now (ADR-016; fixed model and steady JSON, but costs money during the build). `openrouter/auto` (picks paid models per request; cost varies). One fixed `:free` model, such as `meta-llama/llama-3.2-3b-instruct:free` (a model we choose, but it can disappear from the free list; [free variant](https://openrouter.ai/docs/guides/routing/model-variants/free)). Switching when feature 4 is done (Ashley chose M1 end to end instead).
+
+**Consequences**: No cost during the build. Free models are limited to 50 requests a day, or 1000 after buying $10 of credits ([FAQ](https://openrouter.ai/docs/faq)). A different model may answer each time, so summary quality and JSON reliability vary; spec 0002 milestone 3 (JSON repair, corrective turn, retries) carries that load. `Summary.model` records which model answered. A free model's context window may be smaller than `context_tokens = 200000`, so long transcripts can fail until chunking (FR-SUM-03, feature 14). **Privacy**: free providers may log or train on prompts unless training is turned off in [OpenRouter privacy settings](https://openrouter.ai/settings/privacy) ([provider logging](https://openrouter.ai/docs/guides/privacy/provider-logging)). Transcripts hold other people's words, so turn that setting off, and use test recordings rather than client meetings until the switch. Confidential meetings are unaffected: they never reach a cloud provider (ADR-009).

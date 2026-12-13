@@ -13,7 +13,7 @@ _Steps derived from spec 0002 acceptance criteria. `/check verify` runs these; `
 - [ ] Shell history (`history | tail -5`) and the terminal scrollback hold no key text → AC-10
 
 ## Value sourcing
-- [ ] Copy `config.example.toml` to a temp file, point `MURMUR_CONFIG` at it, run `uv run python -c "from murmur.config import load_settings; print(load_settings().providers.get('openrouter'))"` → `model='anthropic/claude-haiku-5.5'`, `timeout_s=120.0`, `max_output_tokens=8000` → AC-6
+- [ ] Copy `config.example.toml` to a temp file, point `MURMUR_CONFIG` at it, run `uv run python -c "from murmur.config import load_settings; print(load_settings().providers.get('openrouter'))"` → `model='openrouter/free'` (ADR-018), `timeout_s=120.0`, `max_output_tokens=8000` → AC-6
 - [ ] In that temp file change `model` to `anthropic/claude-sonnet-5.5` and rerun → the new model prints, with no code change (the request body check comes with milestone 2) → AC-6
 - [ ] Delete the `timeout_s` and `max_output_tokens` lines and rerun → defaults `120.0` and `8000`; set `timeout_s = 0` → validation error naming `timeout_s` → AC-6
 - [ ] `grep -rn "claude-haiku" src/` → no match (the model id lives only in config) → AC-6
@@ -29,7 +29,7 @@ _Template, provider, router and one real summary. Run commands in `backend/`. Ha
 
 ## Commands
 - [ ] `uv run pytest tests/test_summarize.py tests/test_openrouter.py tests/test_router.py -q` → all pass, no network, no Keychain prompt → AC-1, AC-2, AC-4, AC-5, AC-7, AC-9, AC-10, AC-12
-- [ ] Set `[providers.openrouter] model` in `~/Murmur-Data/config.toml` to `anthropic/claude-haiku-5.5`, then `uv run pytest -m real_network -q` → `1 passed` → AC-13, AC-1
+- [ ] Set `[providers.openrouter] model` in `~/Murmur-Data/config.toml` to `openrouter/free` (ADR-018), then `uv run pytest -m real_network -q` → `1 passed` (free models can take minutes) → AC-13, AC-1
 - [ ] In a temp copy of the config set `model = "anthropic/claude-haiku-nope"`, point `MURMUR_CONFIG` at it, rerun `uv run pytest -m real_network` → fails with `provider_error` and `model_not_found` or `bad_request` in the detail, no key in the output → AC-13, AC-10
 - [ ] `grep -n "murmur.providers" src/murmur/summarize.py` → only `murmur.providers.base` → AC-5
 - [ ] `uv run python -c "from murmur.summarize import load_prompt_template as l; print(l('general').prompt_version)"` → `general@1` (loaded from the package, not a repo path) → AC-2

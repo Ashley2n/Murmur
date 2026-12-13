@@ -72,7 +72,7 @@ def test_language_auto_becomes_none(tmp_path):
 def test_fr_prv_02_openrouter_settings_come_from_config(tmp_path):
     openrouter = load_settings(write_config(tmp_path)).providers.get("openrouter")
 
-    assert openrouter.model == "anthropic/claude-haiku-5.5"
+    assert openrouter.model == "openrouter/free"
     assert openrouter.context_tokens == 200000
     assert openrouter.timeout_s == 120
     assert openrouter.max_output_tokens == 8000
@@ -87,7 +87,7 @@ def test_fr_prv_02_provider_timeout_and_output_cap_have_defaults(tmp_path):
 
 def test_fr_prv_02_changing_model_in_config_changes_setting(tmp_path):
     path = write_config(
-        tmp_path, 'model = "anthropic/claude-haiku-5.5"', 'model = "anthropic/claude-sonnet-5.5"'
+        tmp_path, 'model = "openrouter/free"', 'model = "anthropic/claude-sonnet-5.5"'
     )
 
     assert load_settings(path).providers.get("openrouter").model == "anthropic/claude-sonnet-5.5"
