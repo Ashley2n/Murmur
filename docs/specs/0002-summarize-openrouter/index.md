@@ -1,7 +1,7 @@
 # 0002. Summarize a transcript with OpenRouter
 
 **Date**: 2026-11-22
-**Status**: In Progress
+**Status**: Accepted
 
 _Decision history (context, options, model comparison, references) is in [rationale.md](rationale.md)._
 

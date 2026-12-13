@@ -7,10 +7,10 @@ _Steps derived from spec 0002 acceptance criteria. `/check verify` runs these; `
 - [x] `uv run murmur set-key nope` → argparse error naming `openrouter` as the only choice, exit 2, Keychain untouched → AC-10
 
 ## Keychain (manual, real Mac)
-- [ ] **⚠ CRITICAL (needs Ashley at the Mac)** `uv run murmur set-key openrouter`, paste the real key with spaces around it → the key is not echoed while typing; prints `Saved the openrouter key in the Keychain.`; exit 0 → AC-10
-- [ ] **⚠ CRITICAL (needs Ashley at the Mac)** Keychain Access app, search `murmur` → one item, account `openrouter`, and its value (Show password) has no leading or trailing spaces → AC-10
-- [ ] **⚠ CRITICAL (needs Ashley at the Mac)** `uv run murmur set-key openrouter`, press Return with nothing typed → `No key entered; nothing was saved.`, `echo $?` prints 1, the existing item is unchanged → AC-10
-- [ ] **⚠ CRITICAL (needs Ashley at the Mac)** Shell history (`history | tail -5`) and the terminal scrollback hold no key text → AC-10
+- [x] **⚠ CRITICAL (needs Ashley at the Mac)** `uv run murmur set-key openrouter`, paste the real key with spaces around it → the key is not echoed while typing; prints `Saved the openrouter key in the Keychain.`; exit 0 → AC-10 (Ashley, 2026-12-13, new key after rotating the old one: saved message shown, exit 0. Pasted without the extra spaces, so trimming rests on `test_ac10_set_key_stores_stripped_key_in_keychain`)
+- [x] **⚠ CRITICAL (needs Ashley at the Mac)** Keychain Access app, search `murmur` → one item, account `openrouter`, and its value (Show password) has no leading or trailing spaces → AC-10 (Ashley, 2026-12-13: one item, account `openrouter`, no spaces at the ends; the field shows only part of a long key, which is normal)
+- [x] **⚠ CRITICAL (needs Ashley at the Mac)** `uv run murmur set-key openrouter`, press Return with nothing typed → `No key entered; nothing was saved.`, `echo $?` prints 1, the existing item is unchanged → AC-10 (Ashley, 2026-12-13: message shown and exit 1, key unchanged)
+- [x] **⚠ CRITICAL (needs Ashley at the Mac)** Shell history (`history | tail -5`) and the terminal scrollback hold no key text → AC-10 (Ashley, 2026-12-13: no key text in `history | tail -5` or scrollback)
 
 ## Value sourcing
 - [x] Copy `config.example.toml` to a temp file, point `MURMUR_CONFIG` at it, run `uv run python -c "from murmur.config import load_settings; print(load_settings().providers.get('openrouter'))"` → `model='openrouter/free'` (ADR-018), `timeout_s=120.0`, `max_output_tokens=8000` → AC-6
@@ -48,7 +48,7 @@ _Template, provider, router and one real summary. Run commands in `backend/`. Ha
 - [x] Section keys line lists `title, summary, key_points, decisions, my_actions, their_actions, open_questions, people_mentioned` in template order → AC-2
 - [x] Request `model`, `max_tokens` and read timeout follow `[providers.openrouter]` `model`, `max_output_tokens`, `timeout_s`: change each in a temp config and capture the request (`tests/test_openrouter.py` `test_ac7_*`, `test_ac6_*`) → AC-6, AC-7
 - [x] `build_provider` copies `retry.max_attempts` and `retry.base_delay_s` onto the provider (`test_ac9_non_confidential_returns_the_default_provider_from_config`) → AC-9
-- [ ] **⚠ CRITICAL (needs Ashley at the Mac)** Key comes from Keychain service `murmur`, account `openrouter`: rename the item in Keychain Access → `api_key_missing` naming `murmur set-key openrouter`; rename back → works → AC-10
+- [x] **⚠ CRITICAL (needs Ashley at the Mac)** Key comes from Keychain service `murmur`, account `openrouter`: rename the item in Keychain Access → `api_key_missing` naming `murmur set-key openrouter`; rename back → works → AC-10 (2026-12-13, `build_provider` check run by Claude: key present → `OpenRouterProvider`; Account changed to `openrouterx` → `api_key_missing: no openrouter key in the Keychain; run murmur set-key openrouter`; changed back → `OpenRouterProvider`)
 - [x] `Summary.model` is the model the response names, not the config value (in the real run it may carry a date suffix); with no `model` in the response it falls back to config (`test_missing_usage_and_model_fall_back_to_defaults`) → AC-1
 - [x] `input_tokens`, `output_tokens`, `cost_usd` come from `usage`; with no `usage` → `0, 0, None` → AC-1
 - [x] `created_at` is the value passed in; a naive datetime is rejected → AC-12
