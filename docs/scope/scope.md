@@ -21,7 +21,7 @@ _This file is the ticket list ([ADR-017](../adr.md#adr-017-planning-docs-and-tic
 | 5 | Render the vault note (M1.4) | Slice 1: M1 | planned |
 | 6 | `murmur process` end to end (M1.5) | Slice 1: M1 | planned |
 | 7 | Meeting folders and jobs (M1.6) | Slice 1: M1 | planned |
-| 8 | Inbox watcher (M1.7) | Slice 1: M1 | planned |
+| 8 | Inbox watcher (M1.7) | Slice 1: M1 | in-progress |
 | 9 | Background service (M1.8) | Slice 1: M1 | planned |
 | 10 | Local API | Slice 2: M2 | planned |
 | 11 | Recorder capture and handoff | Slice 2: M2 | planned |
@@ -97,10 +97,18 @@ Each input gets `meetings/<meeting_id>/` with `meeting.json`; a FIFO job runs th
 **Done when:** FR-ING-04, FR-ING-05, FR-ING-06, FR-JOB-01 to FR-JOB-05 and NFR-08 (JSON lines logs, no transcript text) pass.
 - [ ] Build it: `/develop meeting folders and jobs`
 
-### 8. Inbox watcher (M1.7) · needs a decision
+### 8. Inbox watcher (M1.7) · in-progress
 Pick up files from the local and synced inboxes once their size is stable.
 **Done when:** FR-ING-01 and FR-ING-03 pass, including a file that is still syncing from Google Drive.
-- [ ] Design it (spec): `/architect inbox watcher` (SDD §4.2 says watchdog events; `WorkerConfig.poll_interval_s` and the old vault task say polling)
+- [x] Design it (spec): `/architect inbox watcher` (2026-12-13; polling every 2 s, not watchdog events; size, mtime and the macOS dataless flag decide "ready")
+- [ ] Build it: `/develop inbox watcher` (build feature 7 first: milestone 3 needs its ingest entry point and logging setup)
+   - [ ] `poll_interval_s` default 2 and the watcher core on local inboxes: filter, stability, confidential tag, handoff once, startup pickup, logging (AC-1, AC-2, AC-3, AC-5, AC-6, AC-8, AC-10, AC-13, AC-15)
+   - [ ] Drive cases: placeholder wait, missing inbox, retry after a failed handoff (AC-4, AC-7, AC-9, AC-13, AC-15)
+   - [ ] `Watcher.run` and `murmur watch` wired to feature 7 (AC-11, AC-12)
+   - [ ] At the Mac after feature 1's Drive setup: the three manual Drive checks (AC-14)
+- [ ] Verify it: `/check verify inbox watcher`
+- [ ] Test it: `/test inbox watcher`
+spec [0003](../specs/0003-inbox-watcher/index.md) · code in `backend/src/murmur/watcher.py`
 
 ### 9. Background service (M1.8)
 `murmur serve` plus a user LaunchAgent and `scripts/install.sh`, so the watcher runs at login with no manual steps. New 2026-11-22: M1's *Done when* needs it and no M1 task covered it.
