@@ -360,7 +360,7 @@ fallback_order = ["claude_cli", "local"]
 model = "openrouter/free"               # ADR-018: free models until M1 works end to end, then try anthropic/claude-haiku-5.5 (ADR-016)
 context_tokens = 200000
 timeout_s = 120                         # read timeout per request, seconds
-max_output_tokens = 8000                # reply cap, sent as max_tokens on every request
+max_output_tokens = 8000                # reply cap sent as max_tokens; also subtracted from the too_long budget (context_tokens - this - 1000)
 
 [providers.local]
 model = "qwen2.5:7b-instruct"           # pick at M3 based on RAM
