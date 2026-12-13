@@ -292,8 +292,6 @@ def test_ac2_transcript_text_is_never_run_as_a_template():
     assert "Say {{ name }} now." in prompt
 
 
-# --- AC-3: repair, content validation, the corrective turn and raw_response.txt -----------------
-
 CORRECTIVE_MESSAGE = "Your previous reply was not valid JSON for this schema; return only the JSON."
 
 
@@ -538,9 +536,6 @@ def test_ac8_provider_error_becomes_summarization_failed_with_the_reason():
 
     assert raised.value.reason == "provider_error"
     assert raised.value.detail == "no_credits: HTTP 402: Insufficient credits"
-
-
-# --- AC-11: too long --------------------------------------------------------------------------
 
 
 def test_ac11_tiny_context_raises_too_long_and_never_calls_the_provider():
