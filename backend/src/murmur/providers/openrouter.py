@@ -12,7 +12,6 @@ from murmur.providers.base import Completion, Message, ProviderError, ProviderFa
 COMPLETIONS_URL = "https://openrouter.ai/api/v1/chat/completions"
 CONNECT_TIMEOUT_S = 10
 
-# Spec 0002 AC-8: statuses that fail at once with a specific reason.
 STATUS_REASONS: dict[int, ProviderFailureReason] = {
     401: "auth_failed",
     402: "no_credits",
@@ -79,20 +78,19 @@ class OpenRouterProvider:
             # Only route to endpoints that don't store or train on prompts (spec 0002 Security model).
             "provider": {"data_collection": "deny"},
         }
-        last_failure: RetryableFailure | None = None
-        for attempt in range(1, self.max_attempts + 1):
+        attempt = 1
+        while True:
             try:
                 return self._parse_response(self._post(body))
             except RetryableFailure as failure:
-                last_failure = failure
-                if attempt < self.max_attempts:
-                    self._sleep(failure.retry_after_s or self.base_delay_s * 2 ** (attempt - 1))
-        assert last_failure is not None
-        raise ProviderError(
-            "unavailable",
-            f"gave up after {self.max_attempts} attempts; last: {last_failure.detail}",
-            status_code=last_failure.status_code,
-        )
+                if attempt >= self.max_attempts:
+                    raise ProviderError(
+                        "unavailable",
+                        f"gave up after {attempt} attempts; last: {failure.detail}",
+                        status_code=failure.status_code,
+                    ) from failure
+                self._sleep(failure.retry_after_s or self.base_delay_s * 2 ** (attempt - 1))
+                attempt += 1
 
     def _post(self, body: dict[str, Any]) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._api_key}"}

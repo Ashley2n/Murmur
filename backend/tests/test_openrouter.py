@@ -1,10 +1,13 @@
 import json
+from datetime import UTC, date, datetime
 
 import httpx
 import pytest
 
 from murmur.providers.base import Message, ProviderError
 from murmur.providers.openrouter import COMPLETIONS_URL, OpenRouterProvider
+from murmur.summarize import MeetingDetails, SummarizationFailed, summarize_transcript, write_raw_response
+from murmur.transcribe import Segment, Transcript
 
 FAKE_KEY = "sk-or-v1-test-key-123"
 SCHEMA = {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}
@@ -157,9 +160,6 @@ def test_ac8_reply_without_usable_choices_is_bad_response(transport):
     assert raised.value.reason == "bad_response"
 
 
-# --- AC-8: status classes, retries and backoff --------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("status", "reason"),
     [
@@ -184,7 +184,7 @@ def test_ac8_error_status_maps_to_a_reason(status, reason):
 
 
 class ScriptedTransport(httpx.MockTransport):
-    """Plays one scripted reply per request, in order; an exception in the script is raised (R9: no network)."""
+    """Plays one scripted reply per request, in order; an exception in the script is raised."""
 
     def __init__(self, *script):
         self.requests: list[httpx.Request] = []
@@ -212,7 +212,7 @@ def ok_with_error_object(code) -> httpx.Response:
     return reply(200, {"error": {"code": code, "message": "Provider returned error"}})
 
 
-def run_with_waits(transport: ScriptedTransport, max_attempts=3, base_delay_s=2):
+def provider_with_waits(transport: ScriptedTransport, max_attempts=3, base_delay_s=2):
     waits: list[float] = []
     provider = OpenRouterProvider(
         api_key=FAKE_KEY,
@@ -225,6 +225,11 @@ def run_with_waits(transport: ScriptedTransport, max_attempts=3, base_delay_s=2)
         client=httpx.Client(transport=transport),
         sleep=waits.append,
     )
+    return provider, waits
+
+
+def run_with_waits(transport: ScriptedTransport, max_attempts=3, base_delay_s=2):
+    provider, waits = provider_with_waits(transport, max_attempts, base_delay_s)
     try:
         return provider.complete(MESSAGES, json_schema=SCHEMA, max_tokens=8000), waits
     except ProviderError as error:
@@ -479,6 +484,36 @@ def test_ac8_unavailable_detail_never_holds_the_key_and_stays_within_500_charact
     assert FAKE_KEY not in str(error)
     assert len(error.detail) == 500
 
+
+def summary_reply(content: str) -> httpx.Response:
+    return reply(json_body={"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
+
+
+def summarize_general_meeting(provider: OpenRouterProvider):
+    transcript = Transcript(
+        transcription_model="mlx-community/whisper-large-v3-turbo",
+        language="en",
+        speaker_labels=False,
+        segments=[Segment(start=0.0, end=4.0, text="Let's lock the budget at 40k.", speaker=None)],
+    )
+    meeting = MeetingDetails(meeting_type="general", client=None, meeting_date=date(2026, 11, 22))
+    return summarize_transcript(transcript, meeting, provider, datetime(2026, 11, 22, 14, 30, tzinfo=UTC))
+
+
+def test_ac8_corrective_turn_gets_its_own_full_retry_budget():
+    valid = json.dumps({"title": "Budget sync", "summary": "We fixed the budget."})
+    transport = ScriptedTransport(
+        summary_reply("Sure! Here it is"), error_reply(503), error_reply(503), summary_reply(valid)
+    )
+    provider, waits = provider_with_waits(transport)
+
+    summary = summarize_general_meeting(provider)
+
+    assert summary.content["title"] == "Budget sync"
+    assert waits == [2, 4]
+    assert len(transport.requests) == 4
+
+
 # --- AC-10: the key never leaks ------------------------------------------------------------------
 
 
@@ -506,3 +541,18 @@ def test_detail_is_capped_at_500_characters():
         make_provider(transport).complete(MESSAGES, json_schema=SCHEMA, max_tokens=8000)
 
     assert len(raised.value.detail) == 500
+
+
+def test_ac10_raw_response_never_holds_the_key_after_an_invalid_json_run(tmp_path):
+    transport = ScriptedTransport(summary_reply("Not JSON at all"), summary_reply("Still {not} JSON"))
+    provider, _ = provider_with_waits(transport)
+
+    with pytest.raises(SummarizationFailed) as raised:
+        summarize_general_meeting(provider)
+    write_raw_response(raised.value.raw_replies, tmp_path)
+
+    raw_response = (tmp_path / "raw_response.txt").read_text(encoding="utf-8")
+    assert raised.value.reason == "invalid_json"
+    assert raw_response == "Not JSON at all\n--- reply 2 ---\nStill {not} JSON"
+    assert FAKE_KEY not in raw_response
+    assert all(request.headers["Authorization"] == f"Bearer {FAKE_KEY}" for request in transport.requests)

@@ -67,7 +67,7 @@ murmur/
 │   │   ├── jobs.py                 # queue, state machine, resume logic
 │   │   ├── meeting.py              # meeting folder + meeting.json model
 │   │   ├── transcribe.py           # mlx-whisper wrapper, numpy loudness gate, merge, echo dedupe
-│   │   ├── summarize.py            # prompt build, chunking, JSON repair/validate
+│   │   ├── summarize.py            # prompt build, JSON repair/validate, chunking (feature 14)
 │   │   ├── providers/              # base.py, openrouter.py, ollama.py, claude_cli.py, router.py
 │   │   ├── prompts/                # general.md, client-call.md, one-on-one.md, interview.md, lecture.md (package data)
 │   │   ├── render.py               # Jinja2 note rendering, slugging, vault write
@@ -206,7 +206,7 @@ Transcribe as is, with no speaker labels, and set `speaker_labels: false` in the
 class Provider(Protocol):
     name: str
     is_local: bool
-    context_tokens: int                             # from config, used for chunking
+    context_tokens: int                             # from config, sets the too_long budget (chunking: feature 14)
     max_output_tokens: int                          # from config, reply cap
     def complete(self, messages: list[Message], *, json_schema: dict, max_tokens: int) -> Completion: ...
 ```
@@ -264,7 +264,7 @@ Transcript:
 Shipped types: `general` (M1), plus `client-call`, `one-on-one` (feedback received, advice, personal follow-ups), `interview` (questions asked, how I answered, impressions, next steps) and `lecture` (key concepts, terms, study outline, no action items) in M4.
 
 ### 7.4 Long transcripts
-Count tokens with `len(text)/4` as an approximation. If the transcript exceeds `context_tokens − 4000`:
+Count tokens with `len(text)/4` as an approximation, over all message text, before each provider call. The budget is `context_tokens − max_output_tokens − 1000`. Until feature 14 adds chunking, a call over the budget fails the stage with `too_long` (spec 0002 AC-11). With feature 14, an over-budget transcript is chunked instead:
 1. **Map:** split on segment boundaries into chunks of about 60% of the budget with a 1-minute overlap, and ask for the same JSON per chunk.
 2. **Reduce:** send the per-chunk JSONs together and ask for one merged, deduplicated JSON.
 

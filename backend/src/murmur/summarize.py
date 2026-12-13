@@ -240,7 +240,6 @@ def summarize_transcript(
     provider: Provider,
     created_at: datetime,
 ) -> Summary:
-    """One provider call plus at most one corrective turn. Reads no config, clock or Keychain on its own (R1)."""
     template = load_prompt_template(meeting.meeting_type)
     content_model = build_content_model(template)
     json_schema = inline_schema_refs(content_model.model_json_schema())
@@ -293,7 +292,7 @@ def request_completion(provider: Provider, messages: list[Message], json_schema:
 
 def parse_content(reply: str, content_model: type[BaseModel], prompt_version: str) -> dict[str, Any]:
     try:
-        parsed = json.loads(repair_reply(reply))
+        parsed = json.loads(extract_outermost_json_object(reply))
         return content_model.model_validate(parsed).model_dump(mode="json")
     except json.JSONDecodeError as error:
         raise InvalidReply(f"reply is not JSON ({error.msg} at character {error.pos})") from None
@@ -303,7 +302,7 @@ def parse_content(reply: str, content_model: type[BaseModel], prompt_version: st
         ) from None
 
 
-def repair_reply(reply: str) -> str:
+def extract_outermost_json_object(reply: str) -> str:
     start = reply.find("{")
     end = reply.rfind("}")
     if start == -1 or end < start:
@@ -326,26 +325,22 @@ def describe_validation_errors(error: ValidationError, content_model: type[BaseM
 
 def write_summary_file(summary: Summary, output_folder: Path) -> None:
     """Write summary.json atomically: .tmp first, then rename, like write_transcript_files (R6, AC-12)."""
-    path = output_folder / "summary.json"
-    temp_path = path.with_name(f"{path.name}.tmp")
-    try:
-        temp_path.write_text(summary.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(temp_path, path)
-    # BaseException so Ctrl+C also cleans up; the error is always re-raised.
-    except BaseException:
-        temp_path.unlink(missing_ok=True)
-        raise
+    atomic_write_text(output_folder / "summary.json", summary.model_dump_json(indent=2))
 
 
 def write_raw_response(raw_replies: list[str], output_folder: Path) -> None:
     parts = raw_replies[:1]
     for number, reply in enumerate(raw_replies[1:], start=2):
         parts += [RAW_REPLY_SEPARATOR.format(number=number), reply]
-    path = output_folder / "raw_response.txt"
+    atomic_write_text(output_folder / "raw_response.txt", "\n".join(parts))
+
+
+def atomic_write_text(path: Path, text: str) -> None:
     temp_path = path.with_name(f"{path.name}.tmp")
     try:
-        temp_path.write_text("\n".join(parts), encoding="utf-8")
+        temp_path.write_text(text, encoding="utf-8")
         os.replace(temp_path, path)
+    # BaseException so Ctrl+C also cleans up; the error is always re-raised.
     except BaseException:
         temp_path.unlink(missing_ok=True)
         raise
