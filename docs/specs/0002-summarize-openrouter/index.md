@@ -179,6 +179,10 @@ Skateboard: the first four tasks give a real `summary.json` from a real transcri
 - [ ] Feature 15: add `health()` to the protocol and providers; decide whether routing ever retries with another model on `truncated`.
 - [ ] ADR-016 still owes the local Ollama model choice before M3 (feature 14).
 - [ ] `pydantic`, `openrouter-models` and `pytest-coverage` skills are installed but not yet in `AGENTS.md`: `pydantic` and `pytest-coverage` are project wide (root `## Agent skills`); `openrouter-models` is area specific (a nested `backend/src/murmur/providers/AGENTS.md`). Record the OpenRouter MCP under `MCP servers:` once connected (`/sync` owns this).
+- [ ] **⚠ CRITICAL, Ashley at the Mac:** the five manual Keychain checks in [verify.md](verify.md) (AC-10). Then tick `Verify it`, mark feature 4 `done` and set this spec to `Accepted`.
+- [ ] For `/check review` (found by `/check verify`, 2026-12-13): `ProviderConfig` is validated only when `providers.get` runs, so a bad `timeout_s` fails on the first summary, not at startup. One `openrouter/free` summary took 5m40s with 4,600 output tokens (another took 13 s).
+- [ ] Choices made during the build, ⚠ unsourced until Ashley agrees (2026-12-13): `Summary.model` after a corrective turn is the second reply's model (under `openrouter/free` the two calls can differ); `raw_response.txt` holds reply text as is, not scrubbed of the key; a `Retry-After` given as a date uses the normal wait; only an integer `error.code` counts as numeric.
+- [ ] Coding standards: R11 asks for `# FR-...` comments, but Ashley's global rule (2026-12-11) says no new comments and no IDs in comments. The new code follows the global rule; R11 needs rewording to match.
 - [ ] Connect the OpenRouter MCP yourself: `claude mcp add --transport http openrouter https://mcp.openrouter.ai/mcp` (check the auth step on its docs page).
 
 ## Rationale
