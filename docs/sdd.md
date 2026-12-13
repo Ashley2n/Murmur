@@ -69,12 +69,12 @@ murmur/
 │   │   ├── transcribe.py           # mlx-whisper wrapper, numpy loudness gate, merge, echo dedupe
 │   │   ├── summarize.py            # prompt build, chunking, JSON repair/validate
 │   │   ├── providers/              # base.py, openrouter.py, ollama.py, claude_cli.py, router.py
+│   │   ├── prompts/                # general.md, client-call.md, one-on-one.md, interview.md, lecture.md (package data)
 │   │   ├── render.py               # Jinja2 note rendering, slugging, vault write
 │   │   ├── export.py               # docx (pypandoc), pdf (WeasyPrint), md
 │   │   ├── retention.py
 │   │   ├── api.py                  # FastAPI app
 │   │   └── logging.py
-│   ├── prompts/                    # general.md, client-call.md, one-on-one.md, interview.md, lecture.md
 │   ├── templates/note.md.j2
 │   └── tests/
 ├── scripts/
@@ -84,6 +84,10 @@ murmur/
 ```
 
 Rewritten from scratch (the old Transcriber code is unavailable): the Whisper wrapper (→ `transcribe.py`, using `mlx-whisper`), prompt loading (→ `summarize.py`), the OpenRouter call and JSON parsing/repair (→ `providers/openrouter.py`, `summarize.py`), and the prompts (→ `prompts/general.md`).
+
+Prompts ship inside the package as `murmur.prompts`, so `summarize.py` reads them with `importlib.resources.files("murmur.prompts")` and they work wherever the package is installed (`summarize.py`, `load_prompt_template`).
+
+Runtime dependencies (`backend/pyproject.toml`): `mlx-whisper`, `numpy`, `pydantic`, `httpx` (OpenRouter calls), `keyring` (Keychain secrets), `pyyaml` (prompt frontmatter, `yaml.safe_load` only), `jinja2` (prompt bodies, `StrictUndefined`). Ask before adding a package not named here.
 
 ## 3. Swift client
 
@@ -202,14 +206,16 @@ Transcribe as is, with no speaker labels, and set `speaker_labels: false` in the
 class Provider(Protocol):
     name: str
     is_local: bool
-    def health(self) -> HealthResult: ...           # tiny prompt "Reply with OK", timeout 20 s
-    def complete(self, system: str, user: str, *, json_mode: bool, max_tokens: int) -> str: ...
     context_tokens: int                             # from config, used for chunking
+    max_output_tokens: int                          # from config, reply cap
+    def complete(self, messages: list[Message], *, json_schema: dict, max_tokens: int) -> Completion: ...
 ```
+
+`Message` has `role` (`user` or `assistant`, no `system`) and `content`; the whole prompt goes as one user message. `Completion` carries `text`, `model`, `input_tokens`, `output_tokens` and `cost_usd`, the run facts that go into `Summary`. Failures raise one `ProviderError` with a `reason` code. Source: `providers/base.py` (`Provider`, `Message`, `Completion`, `ProviderError`). `health()` (tiny prompt "Reply with OK", timeout 20 s) arrives with feature 15.
 
 | Provider | Transport | Notes |
 |---|---|---|
-| `openrouter` | HTTPS `POST /api/v1/chat/completions` (httpx) | Key in Keychain (`murmur/openrouter`). `response_format: json_object` where the model supports it. Default provider. |
+| `openrouter` | HTTPS `POST /api/v1/chat/completions` (httpx) | Key in Keychain (`murmur/openrouter`). `response_format: json_schema` (non-strict) from the prompt's content model (`summarize.py`, `inline_schema_refs`). Default provider. |
 | `local` | Ollama HTTP `127.0.0.1:11434/api/chat` | `format: "json"`, `options.num_ctx` from config. Model chosen at M3 based on RAM (≈7–8B for 16 GB, ≈14B for 24 GB). `is_local=True`. |
 | `claude_cli` | subprocess `claude -p --output-format json` with the prompt on stdin | Uses the logged-in Claude subscription; counts against its usage limits. Health check also detects "not logged in". Optional (M4). |
 
@@ -351,8 +357,10 @@ default = "openrouter"
 fallback_order = ["claude_cli", "local"]
 
 [providers.openrouter]
-model = "<openrouter-model-id>"         # chosen in M1, recorded in an ADR
+model = "openrouter/free"               # ADR-018: free models until M1 works end to end, then try anthropic/claude-haiku-5.5 (ADR-016)
 context_tokens = 200000
+timeout_s = 120                         # read timeout per request, seconds
+max_output_tokens = 8000                # reply cap, sent as max_tokens on every request
 
 [providers.local]
 model = "qwen2.5:7b-instruct"           # pick at M3 based on RAM
