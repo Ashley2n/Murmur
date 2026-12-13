@@ -27,6 +27,8 @@ The vault folder `MyVault/01-Projects/Personal-Projects/Murmur/` only points her
 
 - `uv sync`: install dependencies
 - `uv run pytest`: all tests (must pass before ticking a box)
+- `uv run pytest -m real_model` / `-m real_network`: the real Whisper model and real OpenRouter tests (deselected by default)
+- `uv run murmur set-key openrouter`: store the OpenRouter key in the macOS Keychain (never a `.env`, NFR-05)
 
 ## Conventions
 
@@ -47,8 +49,16 @@ Follow `docs/coding-standards.md`. The ones that matter most:
 
 - Real config lives at `~/Murmur-Data/config.toml` (copy of `backend/config.example.toml`). Tests use `MURMUR_CONFIG` or a temp path.
 - `data_root` must not be inside a cloud-synced folder; `config.py` rejects it.
-- `synced_inbox` and `drive_clients_root` are optional until Google Drive for Desktop is installed (scope feature 1), then required again.
+- Google Drive for Desktop is installed in Stream mode, and `synced_inbox` / `drive_clients_root` are set in the real config. `PathsConfig` still treats them as optional until `/develop machine setup` makes them required. Drive files are placeholders until downloaded (`SF_DATALESS`), so `My Drive/Murmur/Inbox` is kept Available offline (spec 0003).
 - `.idea/` is Rider/PyCharm state and is git-ignored.
+
+## Agent skills
+
+- [pydantic](.agents/skills/pydantic/): `pydantic/skills`, models and validation (config, `summary.json`, `meeting.json`)
+- [openrouter-models](.agents/skills/openrouter-models/): `OpenRouterTeam/skills`, OpenRouter model ids, pricing and providers
+- [pytest-coverage](.agents/skills/pytest-coverage/): `github/awesome-copilot`, running pytest with coverage and closing gaps
+- Declined: httpx, mlx-whisper, jinja2, numpy (community skills only, small user base; 2026-12-13); keyring, pyyaml (none found)
+- MCP servers: none found for the backend packages
 
 ## Context files
 

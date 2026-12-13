@@ -14,7 +14,7 @@ _This file is the ticket list ([ADR-017](../adr.md#adr-017-planning-docs-and-tic
 | # | Feature | Phase | Status |
 |---|---------|-------|--------|
 | A | Config loading (M1.1) | Foundation | existing |
-| 1 | Machine setup | Foundation | planned |
+| 1 | Machine setup | Foundation | in-progress |
 | 2 | Coding standards & tooling | Foundation | in-progress |
 | 3 | Transcription (M1.2) | Slice 1: M1 | done |
 | 4 | Summarize with OpenRouter (M1.3) | Slice 1: M1 | done |
@@ -36,11 +36,11 @@ _This file is the ticket list ([ADR-017](../adr.md#adr-017-planning-docs-and-tic
 ### A. Config loading (M1.1) · existing
 Load and validate `~/Murmur-Data/config.toml` with pydantic; rejects unknown keys and a `data_root` inside a synced folder (FR-CONF-03). Built 2026-10-14, 9 tests. code in `backend/src/murmur/config.py`
 
-### 1. Machine setup
+### 1. Machine setup · in-progress
 Things only you can do on the Mac, so M1's *Done when* can be tested for real.
 **Done when:** Google Drive for Desktop syncs `My Drive/Murmur/Inbox` and `My Drive/Clients`, an OpenRouter key exists, and `synced_inbox` / `drive_clients_root` are set in `~/Murmur-Data/config.toml`.
 - [x] Install Google Drive for Desktop; create `My Drive/Murmur/Inbox` and `My Drive/Clients` (you) (2026-12-13; Stream mode; folder locations checked against `config.toml`)
-- [ ] Create an OpenRouter API key (you; feature 4 stores it in the Keychain)
+- [x] Create an OpenRouter API key (you; feature 4 stores it in the Keychain) (2026-12-13: rotated key in the Keychain, `build_provider` reads it)
 - [ ] Fill in the two Drive paths in `config.toml`, then make them required again in `PathsConfig`: `/develop machine setup` (paths filled in 2026-12-13; `PathsConfig` change still to do)
 - [x] Make `My Drive/Murmur/Inbox` Available offline (you; spec 0003: in Stream mode, a placeholder file never downloads on its own) (Ashley, 2026-12-13; a real upload gets checked in spec 0003 AC-14)
 
