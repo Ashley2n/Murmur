@@ -42,7 +42,7 @@ Things only you can do on the Mac, so M1's *Done when* can be tested for real.
 - [x] Install Google Drive for Desktop; create `My Drive/Murmur/Inbox` and `My Drive/Clients` (you) (2026-12-13; Stream mode; folder locations checked against `config.toml`)
 - [ ] Create an OpenRouter API key (you; feature 4 stores it in the Keychain)
 - [ ] Fill in the two Drive paths in `config.toml`, then make them required again in `PathsConfig`: `/develop machine setup` (paths filled in 2026-12-13; `PathsConfig` change still to do)
-- [ ] Make `My Drive/Murmur/Inbox` Available offline (you; spec 0003: in Stream mode, a placeholder file never downloads on its own)
+- [x] Make `My Drive/Murmur/Inbox` Available offline (you; spec 0003: in Stream mode, a placeholder file never downloads on its own) (Ashley, 2026-12-13; a real upload gets checked in spec 0003 AC-14)
 
 ### 2. Coding standards & tooling · in-progress
 Your global standards, mapped to Murmur's Python rules, plus lint and format tooling.
