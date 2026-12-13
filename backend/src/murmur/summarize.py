@@ -21,7 +21,7 @@ from pydantic import (
     field_validator,
 )
 
-from murmur.providers.base import DETAIL_MAX_CHARACTERS, Message, Provider, ProviderError
+from murmur.providers.base import DETAIL_MAX_CHARACTERS, Completion, Message, Provider, ProviderError
 from murmur.transcribe import Transcript, render_markdown
 
 # Spec 0002 AC-2: checked before the name ever becomes a file path, so "../x" can't escape the package.
@@ -30,6 +30,8 @@ MEETING_TYPE_PATTERN = r"[a-z][a-z0-9_]*"
 SECTION_KEY_PATTERN = r"^[a-z][a-z0-9_]*$"
 FRONTMATTER_PATTERN = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.DOTALL)
 TITLE_MAX_WORDS = 8
+CORRECTIVE_MESSAGE = "Your previous reply was not valid JSON for this schema; return only the JSON."
+RAW_REPLY_SEPARATOR = "--- reply {number} ---"
 
 SummarizationFailureReason = Literal["unknown_meeting_type", "too_long", "invalid_json", "provider_error"]
 
@@ -55,6 +57,12 @@ class SummarizationFailed(Exception):
         self.detail = detail[:DETAIL_MAX_CHARACTERS]
         self.raw_replies = raw_replies
         super().__init__(f"{reason}: {self.detail}")
+
+
+class InvalidReply(Exception):
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(detail)
 
 
 class TemplateSection(BaseModel):
@@ -229,43 +237,71 @@ def summarize_transcript(
     provider: Provider,
     created_at: datetime,
 ) -> Summary:
-    """One provider call, then validation. Reads no config, clock or Keychain on its own (R1)."""
+    """One provider call plus at most one corrective turn. Reads no config, clock or Keychain on its own (R1)."""
     template = load_prompt_template(meeting.meeting_type)
     content_model = build_content_model(template)
+    json_schema = inline_schema_refs(content_model.model_json_schema())
     messages = [Message(role="user", content=render_prompt(template, transcript, meeting))]
 
+    first = request_completion(provider, messages, json_schema)
     try:
-        completion = provider.complete(
-            messages,
-            json_schema=inline_schema_refs(content_model.model_json_schema()),
-            max_tokens=provider.max_output_tokens,
-        )
-    except ProviderError as error:
-        raise SummarizationFailed("provider_error", f"{error.reason}: {error.detail}") from error
+        content = parse_content(first.text, content_model, template.prompt_version)
+        completions = [first]
+    except InvalidReply as first_problem:
+        corrective_messages = [
+            *messages,
+            Message(role="assistant", content=first.text),
+            Message(role="user", content=CORRECTIVE_MESSAGE),
+        ]
+        second = request_completion(provider, corrective_messages, json_schema)
+        try:
+            content = parse_content(second.text, content_model, template.prompt_version)
+        except InvalidReply as second_problem:
+            raise SummarizationFailed(
+                "invalid_json",
+                f"reply 1: {first_problem.detail} | reply 2: {second_problem.detail}",
+                raw_replies=[first.text, second.text],
+            ) from second_problem
+        completions = [first, second]
 
-    content = parse_content(completion.text, content_model, template.prompt_version)
+    costs = [completion.cost_usd for completion in completions]
     return Summary(
         content=content,
         provider=provider.name,
-        model=completion.model,
+        model=completions[-1].model,
         prompt_version=template.prompt_version,
-        input_tokens=completion.input_tokens,
-        output_tokens=completion.output_tokens,
-        cost_usd=completion.cost_usd,
+        input_tokens=sum(completion.input_tokens for completion in completions),
+        output_tokens=sum(completion.output_tokens for completion in completions),
+        cost_usd=None if None in costs else sum(costs),
         created_at=created_at,
     )
 
 
-def parse_content(reply: str, content_model: type[BaseModel], prompt_version: str) -> dict[str, Any]:
-    """Validate one reply. Repair and the corrective turn arrive with build task 5 (AC-3)."""
+def request_completion(provider: Provider, messages: list[Message], json_schema: dict[str, Any]) -> Completion:
     try:
-        parsed = json.loads(reply)
+        return provider.complete(messages, json_schema=json_schema, max_tokens=provider.max_output_tokens)
+    except ProviderError as error:
+        raise SummarizationFailed("provider_error", f"{error.reason}: {error.detail}") from error
+
+
+def parse_content(reply: str, content_model: type[BaseModel], prompt_version: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(repair_reply(reply))
         return content_model.model_validate(parsed).model_dump(mode="json")
     except json.JSONDecodeError as error:
-        detail = f"reply is not JSON ({error.msg} at character {error.pos})"
+        raise InvalidReply(f"reply is not JSON ({error.msg} at character {error.pos})") from None
     except ValidationError as error:
-        detail = f"reply does not match {prompt_version}: {describe_validation_errors(error, content_model)}"
-    raise SummarizationFailed("invalid_json", detail, raw_replies=[reply])
+        raise InvalidReply(
+            f"reply does not match {prompt_version}: {describe_validation_errors(error, content_model)}"
+        ) from None
+
+
+def repair_reply(reply: str) -> str:
+    start = reply.find("{")
+    end = reply.rfind("}")
+    if start == -1 or end < start:
+        return reply
+    return reply[start : end + 1]
 
 
 def describe_validation_errors(error: ValidationError, content_model: type[BaseModel]) -> str:
@@ -289,6 +325,20 @@ def write_summary_file(summary: Summary, output_folder: Path) -> None:
         temp_path.write_text(summary.model_dump_json(indent=2), encoding="utf-8")
         os.replace(temp_path, path)
     # BaseException so Ctrl+C also cleans up; the error is always re-raised.
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+
+def write_raw_response(raw_replies: list[str], output_folder: Path) -> None:
+    parts = raw_replies[:1]
+    for number, reply in enumerate(raw_replies[1:], start=2):
+        parts += [RAW_REPLY_SEPARATOR.format(number=number), reply]
+    path = output_folder / "raw_response.txt"
+    temp_path = path.with_name(f"{path.name}.tmp")
+    try:
+        temp_path.write_text("\n".join(parts), encoding="utf-8")
+        os.replace(temp_path, path)
     except BaseException:
         temp_path.unlink(missing_ok=True)
         raise
