@@ -72,11 +72,11 @@ spec [0001](../specs/0001-transcription/index.md) · verify [steps](../specs/000
 Build the prompt from `prompts/general.md`, call OpenRouter, repair and validate the JSON. Design in SDD §7.1, §7.3, §7.5.
 **Done when:** FR-SUM-01, FR-SUM-02, FR-SUM-04, FR-PRV-01, FR-PRV-02, FR-PRV-05 and NFR-05 (key in the Keychain) pass. Chunking (FR-SUM-03) waits for feature 14.
 - [x] Design it (spec): `/architect summarize with openrouter` (2026-11-22; model recorded as ADR-016: `anthropic/claude-haiku-5.5`; ADR-018, 2026-12-12: `openrouter/free` until M1 works end to end)
-- [ ] Build it: `/develop summarize with openrouter`
+- [x] Build it: `/develop summarize with openrouter`
    - [x] Config, dependencies, test markers and `murmur set-key openrouter` (AC-6, AC-10, AC-13)
    - [x] Template, provider, router and a real summary end to end, gated by the `real_network` test (AC-1, AC-2, AC-4, AC-5, AC-7, AC-9, AC-12) (2026-11-23)
-   - [ ] Hardening: JSON repair and corrective turn, retries and error mapping, `too_long` (AC-3, AC-8, AC-11)
-   - [ ] ADR-016 check and SDD §2, §7.1, §9 updates (AC-2, AC-5, AC-6)
+   - [x] Hardening: JSON repair and corrective turn, retries and error mapping, `too_long` (AC-3, AC-8, AC-11) (2026-12-13)
+   - [x] ADR-016 check and SDD §2, §7.1, §9 updates (AC-2, AC-5, AC-6) (2026-12-13)
 - [ ] Verify it: `/check verify summarize with openrouter`
 - [ ] Test it: `/test summarize with openrouter`
 spec [0002](../specs/0002-summarize-openrouter/index.md) · decision [ADR-016](../adr.md#adr-016-openrouter-and-ollama-model-choice) · code in `backend/src/murmur/`
