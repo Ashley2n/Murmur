@@ -78,6 +78,7 @@ Build the prompt from `prompts/general.md`, call OpenRouter, repair and validate
    - [x] Hardening: JSON repair and corrective turn, retries and error mapping, `too_long` (AC-3, AC-8, AC-11) (2026-12-13)
    - [x] ADR-016 check and SDD §2, §7.1, §9 updates (AC-2, AC-5, AC-6) (2026-12-13)
 - [ ] Verify it: `/check verify summarize with openrouter`
+  - [ ] **⚠ CRITICAL, needs Ashley at the Mac:** 5 manual Keychain steps (AC-10), unticked in [verify.md](../specs/0002-summarize-openrouter/verify.md). Everything else passed 2026-12-13. Feature 4 is not `done` until these pass.
 - [x] Test it: `/test summarize with openrouter` (2026-12-13)
 spec [0002](../specs/0002-summarize-openrouter/index.md) · decision [ADR-016](../adr.md#adr-016-openrouter-and-ollama-model-choice) · code in `backend/src/murmur/`
 
