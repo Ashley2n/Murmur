@@ -22,7 +22,7 @@ FINISH_REASON_ERRORS: dict[str, ProviderFailureReason] = {
     "length": "truncated",
     "content_filter": "refused",
 }
-RETRYABLE_TRANSPORT_ERRORS = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
+RETRYABLE_TRANSPORT_ERRORS = (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.ConnectError)
 RETRY_AFTER_CAP_S = 60
 
 

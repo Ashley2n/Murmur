@@ -294,8 +294,6 @@ def test_ac8_retryable_status_is_retried(status):
         httpx.ConnectError("Connection refused"),
         httpx.ConnectTimeout("connect timed out"),
         httpx.ReadTimeout("read timed out"),
-        httpx.ReadError("connection reset"),
-        httpx.RemoteProtocolError("Server disconnected without sending a response."),
     ],
 )
 def test_ac8_timeouts_and_connection_errors_are_retried(failure):
@@ -305,6 +303,23 @@ def test_ac8_timeouts_and_connection_errors_are_retried(failure):
 
     assert completion.text == '{"title": "Hi"}'
     assert waits == [2]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ReadError("connection reset"),
+        httpx.WriteTimeout("write timed out"),
+        httpx.RemoteProtocolError("Server disconnected without sending a response."),
+    ],
+)
+def test_ac8_other_transport_errors_fail_at_once_as_unavailable(failure):
+    transport = ScriptedTransport(failure, reply())
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == "unavailable"
+    assert waits == []
 
 
 def test_ac8_connection_errors_every_time_are_unavailable_after_all_attempts():
