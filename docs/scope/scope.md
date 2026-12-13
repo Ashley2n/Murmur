@@ -39,9 +39,10 @@ Load and validate `~/Murmur-Data/config.toml` with pydantic; rejects unknown key
 ### 1. Machine setup
 Things only you can do on the Mac, so M1's *Done when* can be tested for real.
 **Done when:** Google Drive for Desktop syncs `My Drive/Murmur/Inbox` and `My Drive/Clients`, an OpenRouter key exists, and `synced_inbox` / `drive_clients_root` are set in `~/Murmur-Data/config.toml`.
-- [ ] Install Google Drive for Desktop; create `My Drive/Murmur/Inbox` and `My Drive/Clients` (you)
+- [x] Install Google Drive for Desktop; create `My Drive/Murmur/Inbox` and `My Drive/Clients` (you) (2026-12-13; Stream mode; folder locations checked against `config.toml`)
 - [ ] Create an OpenRouter API key (you; feature 4 stores it in the Keychain)
-- [ ] Fill in the two Drive paths in `config.toml`, then make them required again in `PathsConfig`: `/develop machine setup`
+- [ ] Fill in the two Drive paths in `config.toml`, then make them required again in `PathsConfig`: `/develop machine setup` (paths filled in 2026-12-13; `PathsConfig` change still to do)
+- [ ] Make `My Drive/Murmur/Inbox` Available offline (you; spec 0003: in Stream mode, a placeholder file never downloads on its own)
 
 ### 2. Coding standards & tooling · in-progress
 Your global standards, mapped to Murmur's Python rules, plus lint and format tooling.
