@@ -1,6 +1,7 @@
 import ast
 import json
 import os
+import re
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from murmur.summarize import (
     load_prompt_template,
     parse_prompt_template,
     render_prompt,
+    request_completion,
     summarize_transcript,
     write_raw_response,
     write_summary_file,
@@ -536,6 +538,69 @@ def test_ac8_provider_error_becomes_summarization_failed_with_the_reason():
 
     assert raised.value.reason == "provider_error"
     assert raised.value.detail == "no_credits: HTTP 402: Insufficient credits"
+
+
+# --- AC-11: too long --------------------------------------------------------------------------
+
+
+def test_ac11_tiny_context_raises_too_long_and_never_calls_the_provider():
+    provider = FakeProvider()
+    provider.context_tokens = provider.max_output_tokens + 1000 + 10
+
+    with pytest.raises(SummarizationFailed) as raised:
+        summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    assert raised.value.reason == "too_long"
+    assert provider.calls == []
+
+
+def test_ac11_detail_holds_only_the_estimate_and_the_budget():
+    provider = FakeProvider()
+    provider.context_tokens = provider.max_output_tokens + 1000 + 10
+
+    with pytest.raises(SummarizationFailed) as raised:
+        summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    assert re.fullmatch(r"estimated \d+ tokens, budget 10", raised.value.detail)
+
+
+def budget_of_50_tokens() -> FakeProvider:
+    provider = FakeProvider()
+    provider.context_tokens = provider.max_output_tokens + 1000 + 50
+    return provider
+
+
+def test_ac11_estimate_equal_to_the_budget_is_allowed():
+    provider = budget_of_50_tokens()
+    messages = [Message(role="user", content="a" * 100), Message(role="assistant", content="b" * 100)]
+
+    request_completion(provider, messages, json_schema={})
+
+    assert len(provider.calls) == 1
+
+
+def test_ac11_one_character_over_the_budget_counts_every_message_and_is_too_long():
+    provider = budget_of_50_tokens()
+    messages = [Message(role="user", content="a" * 100), Message(role="assistant", content="b" * 101)]
+
+    with pytest.raises(SummarizationFailed) as raised:
+        request_completion(provider, messages, json_schema={})
+
+    assert raised.value.reason == "too_long"
+    assert raised.value.detail == "estimated 51 tokens, budget 50"
+    assert provider.calls == []
+
+
+def test_ac11_corrective_turn_that_no_longer_fits_is_too_long_after_exactly_one_call():
+    prompt = render_prompt(load_prompt_template("general"), make_transcript(), general_meeting())
+    provider = FakeProvider(["not json " * 40, json.dumps(VALID_CONTENT)])
+    provider.context_tokens = provider.max_output_tokens + 1000 + len(prompt) // 4 + 20
+
+    with pytest.raises(SummarizationFailed) as raised:
+        summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    assert raised.value.reason == "too_long"
+    assert len(provider.calls) == 1
 
 
 # --- AC-12: summary.json -------------------------------------------------------------------------

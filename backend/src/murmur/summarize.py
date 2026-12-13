@@ -2,6 +2,7 @@
 
 import importlib.resources
 import json
+import math
 import os
 import re
 from datetime import date, datetime
@@ -32,6 +33,8 @@ FRONTMATTER_PATTERN = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.DOTALL)
 TITLE_MAX_WORDS = 8
 CORRECTIVE_MESSAGE = "Your previous reply was not valid JSON for this schema; return only the JSON."
 RAW_REPLY_SEPARATOR = "--- reply {number} ---"
+CHARACTERS_PER_TOKEN = 4
+CONTEXT_SAFETY_MARGIN_TOKENS = 1000
 
 SummarizationFailureReason = Literal["unknown_meeting_type", "too_long", "invalid_json", "provider_error"]
 
@@ -278,6 +281,10 @@ def summarize_transcript(
 
 
 def request_completion(provider: Provider, messages: list[Message], json_schema: dict[str, Any]) -> Completion:
+    estimated_tokens = math.ceil(sum(len(message.content) for message in messages) / CHARACTERS_PER_TOKEN)
+    budget_tokens = provider.context_tokens - provider.max_output_tokens - CONTEXT_SAFETY_MARGIN_TOKENS
+    if estimated_tokens > budget_tokens:
+        raise SummarizationFailed("too_long", f"estimated {estimated_tokens} tokens, budget {budget_tokens}")
     try:
         return provider.complete(messages, json_schema=json_schema, max_tokens=provider.max_output_tokens)
     except ProviderError as error:
