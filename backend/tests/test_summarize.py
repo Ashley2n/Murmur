@@ -20,6 +20,7 @@ from murmur.summarize import (
     parse_prompt_template,
     render_prompt,
     summarize_transcript,
+    write_raw_response,
     write_summary_file,
 )
 from murmur.transcribe import Segment, Transcript
@@ -59,16 +60,26 @@ class FakeProvider:
     def __init__(self, replies=None, error=None, model="fake/model-1", cost_usd=0.0012):
         self.replies = list(replies or [json.dumps(VALID_CONTENT)])
         self.error = error
+        self.error_after_replies = None
+        self.models = None
+        self.costs = None
         self.model = model
         self.cost_usd = cost_usd
         self.calls = []
 
     def complete(self, messages, *, json_schema, max_tokens):
-        self.calls.append({"messages": messages, "json_schema": json_schema, "max_tokens": max_tokens})
+        call_index = len(self.calls)
+        self.calls.append({"messages": list(messages), "json_schema": json_schema, "max_tokens": max_tokens})
         if self.error is not None:
             raise self.error
+        if not self.replies and self.error_after_replies is not None:
+            raise self.error_after_replies
         return Completion(
-            text=self.replies.pop(0), model=self.model, input_tokens=1200, output_tokens=300, cost_usd=self.cost_usd
+            text=self.replies.pop(0),
+            model=self.models[call_index] if self.models else self.model,
+            input_tokens=1200,
+            output_tokens=300,
+            cost_usd=self.costs[call_index] if self.costs else self.cost_usd,
         )
 
 
@@ -279,7 +290,26 @@ def test_ac2_transcript_text_is_never_run_as_a_template():
     assert "Say {{ name }} now." in prompt
 
 
-# --- AC-3 (milestone 2 part): content validation; repair and the corrective turn come in task 5 ----
+# --- AC-3: repair, content validation, the corrective turn and raw_response.txt -----------------
+
+CORRECTIVE_MESSAGE = "Your previous reply was not valid JSON for this schema; return only the JSON."
+
+
+@pytest.mark.parametrize(
+    "wrapped",
+    [
+        "```json\n{body}\n```",
+        "Sure! Here is the summary:\n{body}\nHope that helps.",
+        "  {body}  ",
+    ],
+)
+def test_ac3_fenced_or_surrounded_reply_is_repaired_in_one_call(wrapped):
+    provider = FakeProvider([wrapped.format(body=json.dumps(VALID_CONTENT))])
+
+    summary = summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    assert summary.content == VALID_CONTENT
+    assert len(provider.calls) == 1
 
 
 def test_ac3_missing_list_keys_become_empty_lists():
@@ -289,6 +319,83 @@ def test_ac3_missing_list_keys_become_empty_lists():
 
     for key in ["key_points", "decisions", "my_actions", "their_actions", "open_questions", "people_mentioned"]:
         assert summary.content[key] == []
+
+
+def test_ac3_bad_reply_then_good_reply_succeeds_after_exactly_two_calls():
+    bad = "Sure! Here it is"
+    provider = FakeProvider([bad, json.dumps(VALID_CONTENT)])
+
+    summary = summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    assert summary.content == VALID_CONTENT
+    assert len(provider.calls) == 2
+
+
+def test_ac3_corrective_turn_sends_the_prompt_the_bad_reply_and_the_correction():
+    bad = '{"title": "No summary"}'
+    provider = FakeProvider([bad, json.dumps(VALID_CONTENT)])
+
+    summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    first, second = provider.calls
+    [prompt] = first["messages"]
+    assert second["messages"] == [
+        prompt,
+        Message(role="assistant", content=bad),
+        Message(role="user", content=CORRECTIVE_MESSAGE),
+    ]
+    assert second["json_schema"] == first["json_schema"]
+    assert second["max_tokens"] == provider.max_output_tokens
+
+
+def test_ac3_stray_brace_in_trailing_text_fails_repair_and_goes_to_the_corrective_turn():
+    stray = json.dumps(VALID_CONTENT) + "\nNote: the empty list was {} on purpose}"
+    provider = FakeProvider([stray, json.dumps(VALID_CONTENT)])
+
+    summary = summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    assert summary.content == VALID_CONTENT
+    assert len(provider.calls) == 2
+
+
+def test_ac3_corrective_turn_sums_tokens_and_cost_over_both_calls():
+    provider = FakeProvider(["not json", json.dumps(VALID_CONTENT)], cost_usd=0.0012)
+
+    summary = summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    assert (summary.input_tokens, summary.output_tokens) == (2400, 600)
+    assert summary.cost_usd == pytest.approx(0.0024)
+
+
+@pytest.mark.parametrize(("first_cost", "second_cost"), [(None, 0.001), (0.001, None)])
+def test_ac3_summed_cost_is_none_when_either_call_has_no_cost(first_cost, second_cost):
+    provider = FakeProvider(["not json", json.dumps(VALID_CONTENT)])
+    provider.costs = [first_cost, second_cost]
+
+    summary = summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    assert summary.cost_usd is None
+
+
+def test_ac3_summary_names_the_model_of_the_reply_that_passed():
+    provider = FakeProvider(["not json", json.dumps(VALID_CONTENT)])
+    provider.models = ["fake/first", "fake/second"]
+
+    summary = summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    assert summary.model == "fake/second"
+
+
+def test_ac3_provider_error_on_the_corrective_turn_is_provider_error():
+    provider = FakeProvider(["not json"])
+    provider.error_after_replies = ProviderError("unavailable", "HTTP 503 after 3 attempts", status_code=503)
+
+    with pytest.raises(SummarizationFailed) as raised:
+        summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
+
+    assert raised.value.reason == "provider_error"
+    assert raised.value.detail == "unavailable: HTTP 503 after 3 attempts"
+    assert len(provider.calls) == 2
 
 
 @pytest.mark.parametrize(
@@ -303,14 +410,17 @@ def test_ac3_missing_list_keys_become_empty_lists():
         {"title": "Bad task", "summary": "x", "my_actions": [{"task": "Do it"}]},
     ],
 )
-def test_ac3_invalid_content_raises_invalid_json_with_the_reply(broken):
-    reply = json.dumps(broken)
+def test_ac3_invalid_content_twice_raises_invalid_json_with_both_replies(broken):
+    first = json.dumps(broken)
+    second = "```json\n" + json.dumps(broken) + "\n```"
+    provider = FakeProvider([first, second])
 
     with pytest.raises(SummarizationFailed) as raised:
-        summarize_transcript(make_transcript(), general_meeting(), FakeProvider([reply]), CREATED_AT)
+        summarize_transcript(make_transcript(), general_meeting(), provider, CREATED_AT)
 
     assert raised.value.reason == "invalid_json"
-    assert raised.value.raw_replies == [reply]
+    assert raised.value.raw_replies == [first, second]
+    assert len(provider.calls) == 2
 
 
 def test_ac3_failure_detail_never_holds_reply_text():
@@ -318,19 +428,63 @@ def test_ac3_failure_detail_never_holds_reply_text():
     reply = json.dumps({"title": secret_words, "summary": 42, secret_words: "x"})
 
     with pytest.raises(SummarizationFailed) as raised:
-        summarize_transcript(make_transcript(), general_meeting(), FakeProvider([reply]), CREATED_AT)
+        summarize_transcript(make_transcript(), general_meeting(), FakeProvider([reply, reply]), CREATED_AT)
 
     assert "Nightingale" not in raised.value.detail
+    assert "salary" not in str(raised.value)
     assert "summary: string_type" in raised.value.detail
     assert "<unknown key>: extra_forbidden" in raised.value.detail
 
 
-def test_ac3_non_json_reply_raises_invalid_json():
+def test_ac3_non_json_reply_twice_raises_invalid_json_without_reply_text():
+    replies = ["Sure! Here it is", "Sorry, {not json} again"]
+
     with pytest.raises(SummarizationFailed) as raised:
-        summarize_transcript(make_transcript(), general_meeting(), FakeProvider(["Sure! Here it is"]), CREATED_AT)
+        summarize_transcript(make_transcript(), general_meeting(), FakeProvider(replies), CREATED_AT)
 
     assert raised.value.reason == "invalid_json"
+    assert raised.value.raw_replies == replies
     assert "Sure" not in raised.value.detail
+    assert "Sorry" not in raised.value.detail
+
+
+def test_ac3_write_raw_response_joins_both_replies_with_the_reply_2_line(tmp_path):
+    write_raw_response(["first reply", "second reply"], tmp_path)
+
+    assert (tmp_path / "raw_response.txt").read_text(encoding="utf-8") == "first reply\n--- reply 2 ---\nsecond reply"
+    assert list(tmp_path.iterdir()) == [tmp_path / "raw_response.txt"]
+
+
+def test_ac3_write_raw_response_replaces_an_existing_file(tmp_path):
+    (tmp_path / "raw_response.txt").write_text("old")
+
+    write_raw_response(["a", "b"], tmp_path)
+
+    assert (tmp_path / "raw_response.txt").read_text(encoding="utf-8") == "a\n--- reply 2 ---\nb"
+
+
+def test_ac3_write_raw_response_leaves_no_tmp_file_when_the_rename_fails(tmp_path, monkeypatch):
+    def failing_replace(source, destination):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+
+    with pytest.raises(OSError, match="disk full"):
+        write_raw_response(["a", "b"], tmp_path)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_ac3_raw_replies_from_a_failure_round_trip_through_write_raw_response(tmp_path):
+    replies = ["Not JSON at all", "Still {not} JSON"]
+
+    with pytest.raises(SummarizationFailed) as raised:
+        summarize_transcript(make_transcript(), general_meeting(), FakeProvider(replies), CREATED_AT)
+    write_raw_response(raised.value.raw_replies, tmp_path)
+
+    assert (tmp_path / "raw_response.txt").read_text(encoding="utf-8") == (
+        "Not JSON at all\n--- reply 2 ---\nStill {not} JSON"
+    )
 
 
 # --- AC-4: title rules ---------------------------------------------------------------------------
