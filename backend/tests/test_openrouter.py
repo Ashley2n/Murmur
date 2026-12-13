@@ -571,3 +571,68 @@ def test_ac10_raw_response_never_holds_the_key_after_an_invalid_json_run(tmp_pat
     assert raw_response == "Not JSON at all\n--- reply 2 ---\nStill {not} JSON"
     assert FAKE_KEY not in raw_response
     assert all(request.headers["Authorization"] == f"Bearer {FAKE_KEY}" for request in transport.requests)
+
+
+def test_ac8_null_content_goes_to_repair_and_the_corrective_turn():
+    valid = json.dumps({"title": "Budget sync", "summary": "We fixed the budget."})
+    null_content = reply(json_body={"choices": [{"message": {"content": None}, "finish_reason": "stop"}]})
+    transport = ScriptedTransport(null_content, summary_reply(valid))
+    provider, waits = provider_with_waits(transport)
+
+    summary = summarize_general_meeting(provider)
+
+    corrective_messages = json.loads(transport.requests[1].content)["messages"]
+    assert summary.content["title"] == "Budget sync"
+    assert [message["content"] for message in corrective_messages[1:2]] == [""]
+    assert waits == []
+
+
+def test_ac8_status_outside_4xx_and_5xx_fails_at_once_as_unavailable():
+    transport = ScriptedTransport(reply(302, {"error": {"code": 302, "message": "Moved"}}), reply())
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == "unavailable"
+    assert error.status_code == 302
+    assert len(transport.requests) == 1
+    assert waits == []
+
+
+def test_ac8_error_body_without_a_message_still_names_the_status():
+    transport = RecordingTransport(401, content=b"<html>Unauthorized</html>")
+
+    with pytest.raises(ProviderError) as raised:
+        make_provider(transport).complete(MESSAGES, json_schema=SCHEMA, max_tokens=8000)
+
+    assert raised.value.reason == "auth_failed"
+    assert raised.value.detail == "HTTP 401: no error message"
+
+
+def test_ac7_without_an_injected_client_each_call_opens_and_closes_its_own_client(monkeypatch):
+    transport = RecordingTransport()
+    opened: list[httpx.Client] = []
+    real_client = httpx.Client
+
+    def recording_client(**kwargs):
+        client = real_client(transport=transport, **kwargs)
+        opened.append(client)
+        return client
+
+    monkeypatch.setattr(httpx, "Client", recording_client)
+    provider = OpenRouterProvider(
+        api_key=FAKE_KEY,
+        model="anthropic/claude-haiku-5.5",
+        context_tokens=200_000,
+        max_output_tokens=8000,
+        timeout_s=45,
+        max_attempts=3,
+        base_delay_s=2,
+    )
+
+    provider.complete(MESSAGES, json_schema=SCHEMA, max_tokens=8000)
+    provider.complete(MESSAGES, json_schema=SCHEMA, max_tokens=8000)
+
+    assert len(opened) == 2
+    assert all(client.is_closed for client in opened)
+    assert opened[0].timeout == httpx.Timeout(45, connect=10)
+    assert transport.requests[0].headers["Authorization"] == f"Bearer {FAKE_KEY}"
