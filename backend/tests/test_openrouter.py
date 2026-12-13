@@ -146,6 +146,8 @@ def test_null_content_becomes_an_empty_string():
         RecordingTransport(content=b"<html>Bad gateway</html>"),
         RecordingTransport(json_body={"id": "gen-1"}),
         RecordingTransport(json_body={"choices": []}),
+        RecordingTransport(json_body={"choices": ["not an object"]}),
+        RecordingTransport(json_body=["not", "an", "object"]),
     ],
 )
 def test_ac8_reply_without_usable_choices_is_bad_response(transport):
@@ -155,7 +157,7 @@ def test_ac8_reply_without_usable_choices_is_bad_response(transport):
     assert raised.value.reason == "bad_response"
 
 
-# --- AC-8 (milestone 2 part): status classes; retries arrive with build task 6 ------------------
+# --- AC-8: status classes, retries and backoff --------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -167,7 +169,7 @@ def test_ac8_reply_without_usable_choices_is_bad_response(transport):
         (403, "refused"),
         (404, "model_not_found"),
         (422, "bad_request"),
-        (503, "unavailable"),
+        (418, "bad_request"),
     ],
 )
 def test_ac8_error_status_maps_to_a_reason(status, reason):
@@ -181,15 +183,301 @@ def test_ac8_error_status_maps_to_a_reason(status, reason):
     assert raised.value.detail == f"HTTP {status}: Something went wrong"
 
 
-def test_ac8_connection_error_is_unavailable():
-    def refuse(request):
-        raise httpx.ConnectError("Connection refused")
+class ScriptedTransport(httpx.MockTransport):
+    """Plays one scripted reply per request, in order; an exception in the script is raised (R9: no network)."""
 
-    with pytest.raises(ProviderError) as raised:
-        make_provider(httpx.MockTransport(refuse)).complete(MESSAGES, json_schema=SCHEMA, max_tokens=8000)
+    def __init__(self, *script):
+        self.requests: list[httpx.Request] = []
+        replies = list(script)
 
-    assert raised.value.reason == "unavailable"
+        def handle(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
 
+        super().__init__(handle)
+
+
+def reply(status_code=200, json_body=None, headers=None) -> httpx.Response:
+    return httpx.Response(status_code, json=OK_BODY if json_body is None else json_body, headers=headers)
+
+
+def error_reply(status_code, headers=None) -> httpx.Response:
+    return reply(status_code, {"error": {"code": status_code, "message": "Upstream trouble"}}, headers)
+
+
+def ok_with_error_object(code) -> httpx.Response:
+    return reply(200, {"error": {"code": code, "message": "Provider returned error"}})
+
+
+def run_with_waits(transport: ScriptedTransport, max_attempts=3, base_delay_s=2):
+    waits: list[float] = []
+    provider = OpenRouterProvider(
+        api_key=FAKE_KEY,
+        model="anthropic/claude-haiku-5.5",
+        context_tokens=200_000,
+        max_output_tokens=8000,
+        timeout_s=120,
+        max_attempts=max_attempts,
+        base_delay_s=base_delay_s,
+        client=httpx.Client(transport=transport),
+        sleep=waits.append,
+    )
+    try:
+        return provider.complete(MESSAGES, json_schema=SCHEMA, max_tokens=8000), waits
+    except ProviderError as error:
+        return error, waits
+
+
+def test_ac8_503_503_200_succeeds_after_waiting_2_then_4_seconds():
+    transport = ScriptedTransport(error_reply(503), error_reply(503), reply())
+
+    completion, waits = run_with_waits(transport)
+
+    assert completion.text == '{"title": "Hi"}'
+    assert waits == [2, 4]
+    assert len(transport.requests) == 3
+
+
+def test_ac8_503_three_times_is_unavailable_with_no_wait_after_the_last_attempt():
+    transport = ScriptedTransport(error_reply(503), error_reply(503), error_reply(503))
+
+    error, waits = run_with_waits(transport)
+
+    assert isinstance(error, ProviderError)
+    assert error.reason == "unavailable"
+    assert error.status_code == 503
+    assert error.detail == "gave up after 3 attempts; last: HTTP 503: Upstream trouble"
+    assert waits == [2, 4]
+    assert len(transport.requests) == 3
+
+
+def test_ac8_backoff_doubles_from_the_configured_base_delay():
+    transport = ScriptedTransport(*[error_reply(500)] * 4, reply())
+
+    completion, waits = run_with_waits(transport, max_attempts=5, base_delay_s=0.5)
+
+    assert completion.text == '{"title": "Hi"}'
+    assert waits == [0.5, 1, 2, 4]
+
+
+def test_ac8_one_attempt_means_no_retry_and_no_wait():
+    transport = ScriptedTransport(error_reply(503))
+
+    error, waits = run_with_waits(transport, max_attempts=1)
+
+    assert error.reason == "unavailable"
+    assert waits == []
+    assert len(transport.requests) == 1
+
+
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504, 599])
+def test_ac8_retryable_status_is_retried(status):
+    transport = ScriptedTransport(error_reply(status), reply())
+
+    completion, waits = run_with_waits(transport)
+
+    assert completion.text == '{"title": "Hi"}'
+    assert waits == [2]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ConnectError("Connection refused"),
+        httpx.ConnectTimeout("connect timed out"),
+        httpx.ReadTimeout("read timed out"),
+        httpx.ReadError("connection reset"),
+        httpx.RemoteProtocolError("Server disconnected without sending a response."),
+    ],
+)
+def test_ac8_timeouts_and_connection_errors_are_retried(failure):
+    transport = ScriptedTransport(failure, reply())
+
+    completion, waits = run_with_waits(transport)
+
+    assert completion.text == '{"title": "Hi"}'
+    assert waits == [2]
+
+
+def test_ac8_connection_errors_every_time_are_unavailable_after_all_attempts():
+    transport = ScriptedTransport(*[httpx.ConnectError("Connection refused")] * 3)
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == "unavailable"
+    assert error.status_code is None
+    assert error.detail == "gave up after 3 attempts; last: ConnectError: Connection refused"
+    assert waits == [2, 4]
+
+
+def test_ac8_unsupported_protocol_fails_at_once_as_unavailable():
+    transport = ScriptedTransport(httpx.UnsupportedProtocol("Request URL has an unsupported protocol"))
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == "unavailable"
+    assert waits == []
+    assert len(transport.requests) == 1
+
+
+def test_ac8_429_with_retry_after_waits_that_long():
+    transport = ScriptedTransport(error_reply(429, headers={"Retry-After": "7"}), reply())
+
+    completion, waits = run_with_waits(transport)
+
+    assert completion.text == '{"title": "Hi"}'
+    assert waits == [7]
+
+
+def test_ac8_429_retry_after_is_capped_at_60_seconds():
+    transport = ScriptedTransport(error_reply(429, headers={"Retry-After": "3600"}), reply())
+
+    _, waits = run_with_waits(transport)
+
+    assert waits == [60]
+
+
+@pytest.mark.parametrize("retry_after", [None, "0", "soon", "Wed, 21 Oct 2026 07:28:00 GMT", "-5", "nan", "inf"])
+def test_ac8_429_without_a_usable_retry_after_uses_the_normal_wait(retry_after):
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    transport = ScriptedTransport(error_reply(429, headers=headers), error_reply(429, headers=headers), reply())
+
+    _, waits = run_with_waits(transport)
+
+    assert waits == [2, 4]
+
+
+def test_ac8_retry_after_on_a_503_is_ignored():
+    transport = ScriptedTransport(error_reply(503, headers={"Retry-After": "30"}), reply())
+
+    _, waits = run_with_waits(transport)
+
+    assert waits == [2]
+
+
+def test_ac8_retry_after_does_not_add_a_wait_after_the_last_attempt():
+    transport = ScriptedTransport(*[error_reply(429, headers={"Retry-After": "7"})] * 3)
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == "unavailable"
+    assert waits == [7, 7]
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [(400, "bad_request"), (401, "auth_failed"), (402, "no_credits"), (403, "refused"), (404, "model_not_found")],
+)
+def test_ac8_fail_at_once_statuses_make_one_call_and_never_wait(status, reason):
+    transport = ScriptedTransport(error_reply(status))
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == reason
+    assert waits == []
+    assert len(transport.requests) == 1
+
+
+def test_ac8_non_json_200_fails_at_once_as_bad_response():
+    transport = ScriptedTransport(httpx.Response(200, content=b"<html>Bad gateway</html>"))
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == "bad_response"
+    assert waits == []
+    assert len(transport.requests) == 1
+
+
+def test_ac8_200_with_error_502_is_retried():
+    transport = ScriptedTransport(ok_with_error_object(502), reply())
+
+    completion, waits = run_with_waits(transport)
+
+    assert completion.text == '{"title": "Hi"}'
+    assert waits == [2]
+
+
+def test_ac8_200_with_error_502_every_time_is_unavailable():
+    transport = ScriptedTransport(*[ok_with_error_object(502)] * 3)
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == "unavailable"
+    assert error.detail == "gave up after 3 attempts; last: HTTP 200 with error 502: Provider returned error"
+    assert waits == [2, 4]
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [(400, "bad_request"), (401, "auth_failed"), (402, "no_credits"), (403, "refused"), (404, "model_not_found"), (422, "bad_request")],
+)
+def test_ac8_200_with_error_object_is_classified_by_its_code(code, reason):
+    transport = ScriptedTransport(ok_with_error_object(code))
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == reason
+    assert error.status_code == 200
+    assert error.detail == f"HTTP 200 with error {code}: Provider returned error"
+    assert waits == []
+    assert len(transport.requests) == 1
+
+
+@pytest.mark.parametrize("code", ["502", None, True, 502.5, {"nested": 1}])
+def test_ac8_200_with_error_object_and_non_numeric_code_is_bad_response(code):
+    transport = ScriptedTransport(ok_with_error_object(code))
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == "bad_response"
+    assert waits == []
+    assert len(transport.requests) == 1
+
+
+def test_ac8_finish_reason_length_is_truncated_and_not_retried():
+    body = {"choices": [{"message": {"content": '{"title": "Hal'}, "finish_reason": "length"}]}
+    transport = ScriptedTransport(reply(json_body=body))
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == "truncated"
+    assert '"Hal' not in error.detail
+    assert waits == []
+    assert len(transport.requests) == 1
+
+
+def test_ac8_finish_reason_content_filter_is_refused_and_not_retried():
+    body = {"choices": [{"message": {"content": "secret reply"}, "finish_reason": "content_filter"}]}
+    transport = ScriptedTransport(reply(json_body=body))
+
+    error, waits = run_with_waits(transport)
+
+    assert error.reason == "refused"
+    assert "secret reply" not in error.detail
+    assert waits == []
+    assert len(transport.requests) == 1
+
+
+def test_ac8_null_content_with_stop_goes_on_as_an_empty_string():
+    body = {"choices": [{"message": {"content": None}, "finish_reason": "stop"}]}
+
+    completion, waits = run_with_waits(ScriptedTransport(reply(json_body=body)))
+
+    assert completion.text == ""
+    assert waits == []
+
+
+def test_ac8_unavailable_detail_never_holds_the_key_and_stays_within_500_characters():
+    long_message = f"{FAKE_KEY} " + "x" * 2000
+    transport = ScriptedTransport(*[reply(503, {"error": {"code": 503, "message": long_message}})] * 3)
+
+    error, _ = run_with_waits(transport)
+
+    assert FAKE_KEY not in str(error)
+    assert len(error.detail) == 500
 
 # --- AC-10: the key never leaks ------------------------------------------------------------------
 
