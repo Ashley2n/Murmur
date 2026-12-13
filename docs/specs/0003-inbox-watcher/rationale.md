@@ -8,7 +8,7 @@ Murmur's backend only knows that audio files show up in an inbox (SDD §1). Ther
 
 The repo disagrees with itself on how to notice files. SDD §2, §4.1 and §4.2 say watchdog events (file system notifications). `WorkerConfig.poll_interval_s = 3` in `config.py`, and the old vault task, say polling. `watchdog` is a pre approved package (coding standards R12) but is not installed yet (`backend/pyproject.toml`).
 
-Google Drive for Desktop on macOS 12.1 and later streams files through Apple's File Provider framework under `~/Library/CloudStorage` (Google support, see References). File Provider can leave a file "dataless": the name and metadata are there, but the content is not on disk until something opens it, and opening it starts the download (Apple, see References). macOS marks such a file with the `SF_DATALESS` flag (macOS SDK `sys/stat.h:359`, `0x40000000`). Apple's page says a dataless item keeps metadata "such as its name, file size". So a file can look complete by size alone before any bytes have arrived. No source found confirms whether FSEvents (the macOS notification system that watchdog uses on a Mac) reliably reports files a File Provider adds; that is unknown.
+Google Drive for Desktop on macOS 12.1 and later streams files through Apple's File Provider framework under `~/Library/CloudStorage` (Google support, see References). File Provider can leave a file "dataless": the name and metadata are there, but the content is not on disk until something opens it, and opening it starts the download (Apple, see References). macOS marks such a file with the `SF_DATALESS` flag (macOS SDK `sys/stat.h:359`, `0x40000000`). Apple's page says a dataless item keeps metadata "such as its name, file size". So a file can look complete by size alone before any bytes have arrived. Observed on Ashley's Mac on 2026-12-13 (Drive for Desktop in Stream mode): all 4 files sampled in `My Drive` were placeholders with flags `0x40000060` (`SF_DATALESS` set), 0 allocated blocks, and their full sizes (174 and 193996 bytes) reported by `stat`. A size only check would have passed them. No source found confirms whether FSEvents (the macOS notification system that watchdog uses on a Mac) reliably reports files a File Provider adds; that is unknown.
 
 Scale is tiny: one user, a few files a day, three folders. The real risk is correctness: a meeting picked up half downloaded, or one that sits unnoticed. If nothing is decided, `/develop` would have to pick between the SDD and the config on its own.
 
@@ -78,6 +78,7 @@ The poll interval drops from 3 s to 2 s (Q6) so the worst case is 8 s, not 9 s, 
 - `backend/src/murmur/config.py` `PathsConfig.synced_inbox`, `WorkerConfig.poll_interval_s`, `WorkerConfig.stable_seconds`
 - macOS SDK `usr/include/sys/stat.h`, `SF_DATALESS 0x40000000 /* file is dataless object */` (read on this Mac, Xcode 27.1 SDK)
 - Ashley's answers Q1 to Q12, this session, 2026-12-13
+- Observation on Ashley's Mac, 2026-12-13: `stat -f '%z %b %Xf'` on Drive placeholders gave full size, 0 blocks, flags `40000060`; the AC-14 (a) Python one liner printed `True` for each
 
 **Practices & standards**:
 - Poll and settle: treat a file as complete only after its metadata stops changing for a quiet period (the usual pattern for folders fed by sync tools)

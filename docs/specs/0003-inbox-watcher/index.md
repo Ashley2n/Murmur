@@ -153,7 +153,8 @@ Skateboard: slice 1 already gives a watcher that works on the local inboxes, and
 - [ ] Feature 7's spec must name the ingest entry point that `murmur watch` calls (takes an `Arrival`) and the NFR-08 logging setup function it calls (AC-12).
 - [ ] **⚠ Vague** FR-ING-06 "skips it": either (a) the duplicate stays in the inbox, or (b) it is removed or moved out. This watcher works with both (AC-8), but feature 7 must pick one. Ask Ashley when designing feature 7.
 - [ ] Feature 11: handle folder handoffs (a folder holding `meeting.json`), as SDD §4.2 describes.
-- [ ] ⚠ unsourced, checked by AC-14: whether FSEvents fire for File Provider folders, and whether a placeholder reports its full size. If AC-14 (a) shows no `SF_DATALESS` on a placeholder, come back to `/architect` before relying on the stability rule for Drive.
+- [x] Placeholders report their full size and carry `SF_DATALESS`: observed on Ashley's Mac 2026-12-13 (Stream mode, 4 of 4 sampled files, 0 blocks, flags `0x40000060`). See rationale.md.
+- [ ] ⚠ unsourced, not needed by this design: whether FSEvents fire for File Provider folders.
 - [ ] Comment rule: repo rule R11 asks for requirement IDs in comments, and your global rule (2026-12-11) asks for no comments. This spec puts the IDs in test names, which meets both. Decide which wins for this repo.
 
 ## Rationale
