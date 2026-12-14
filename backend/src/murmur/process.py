@@ -3,16 +3,16 @@
 Feature 7 replaces this orchestration with the shared ingest and job runner (spec 0004 AC-17).
 """
 
-import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
-from murmur.config import Settings
+from murmur.config import Settings, TranscriptionConfig
+from murmur.console import CONFIDENTIAL_REFUSED, print_to_stderr
 from murmur.meeting import new_meeting_id, new_meeting_token
-from murmur.providers.base import ProviderError
+from murmur.providers.base import Provider, ProviderError
 from murmur.providers.router import build_provider
 from murmur.render import NoteDetails, RenderFailed, render_note
 from murmur.summarize import (
@@ -22,24 +22,70 @@ from murmur.summarize import (
     write_raw_response,
     write_summary_file,
 )
-from murmur.transcribe import TranscriptionFailed, transcribe_audio_file, write_transcript_files
+from murmur.transcribe import Transcript, TranscriptionFailed, transcribe_audio_file, write_transcript_files
 
 # spec 0004's stage names, reused so feature 7's job states read the same.
 Stage = Literal["transcribing", "summarizing", "writing"]
+# Work before the first stage that can still fail; the CLI words each one.
+SetupStep = Literal["reading_recording", "creating_meeting_folder"]
 
 # spec 0006 AC-3 (spec 0004 AC-2): token draws before giving up on a free meeting id.
 MAX_MEETING_ID_TRIES = 10
 
+Transcribe = Callable[[Path, TranscriptionConfig], Transcript]
+
+
+class MakeProvider(Protocol):
+    """The shape of `build_provider` that process_file uses (tests pass a fake)."""
+
+    def __call__(self, settings: Settings, *, confidential: bool) -> Provider: ...
+
+
+class ProcessFile(Protocol):
+    """The shape of `process_file` the CLI calls (tests pass a fake or a partial)."""
+
+    def __call__(
+        self, audio_path: Path, *, meeting_type: str, client: str | None, confidential: bool, settings: Settings
+    ) -> Path: ...
+
 
 class ProcessFailed(Exception):
-    """A run that stopped. `meeting_folder` is set once the folder exists, so the CLI can point at it."""
+    """A run that stopped. `meeting_folder` is set once the folder exists, so the CLI can point at it.
 
-    def __init__(self, stage: Stage | None, reason: str, detail: str, meeting_folder: Path | None = None) -> None:
+    `raw_response_error` is the class name of an OSError that kept `raw_response.txt` from being saved.
+    """
+
+    def __init__(
+        self,
+        stage: Stage | None,
+        reason: str,
+        detail: str,
+        meeting_folder: Path | None = None,
+        raw_response_error: str | None = None,
+    ) -> None:
         self.stage = stage
         self.reason = reason
         self.detail = detail
         self.meeting_folder = meeting_folder
+        self.raw_response_error = raw_response_error
         super().__init__(f"{stage}: {reason}: {detail}")
+
+
+class ConfidentialRefused(ProcessFailed):
+    """ADR-009, spec 0006 AC-8: process_file's own refusal of a confidential meeting."""
+
+    REASON = "confidential_refused"
+
+    def __init__(self) -> None:
+        super().__init__(None, self.REASON, CONFIDENTIAL_REFUSED)
+
+
+class SetupFailed(ProcessFailed):
+    """A failure before the first stage, with nothing made on disk; reason is the error's class name."""
+
+    def __init__(self, step: SetupStep, error: OSError) -> None:
+        self.step = step
+        super().__init__(None, type(error).__name__, "")
 
 
 class ProcessInterrupted(KeyboardInterrupt):
@@ -50,9 +96,9 @@ class ProcessInterrupted(KeyboardInterrupt):
         super().__init__()
 
 
-def failure_from(stage: Stage | None, error: Exception, meeting_folder: Path | None) -> ProcessFailed:
-    """spec 0006 AC-6, AC-7: murmur errors keep reason and detail; OSError keeps its message; others no detail."""
-    if isinstance(error, (TranscriptionFailed, SummarizationFailed, RenderFailed, ProviderError)):
+def failure_from(stage: Stage, error: Exception, meeting_folder: Path) -> ProcessFailed:
+    """spec 0006 AC-7: murmur errors keep reason and detail; OSError keeps its message; others no detail."""
+    if isinstance(error, (TranscriptionFailed, SummarizationFailed, RenderFailed)):
         return ProcessFailed(stage, error.reason, error.detail, meeting_folder)
     if isinstance(error, OSError):
         return ProcessFailed(stage, type(error).__name__, str(error), meeting_folder)
@@ -68,13 +114,14 @@ def running_stage(stage: Stage, meeting_folder: Path) -> Iterator[None]:
     except KeyboardInterrupt:
         raise ProcessInterrupted(meeting_folder) from None
     except Exception as error:
-        if isinstance(error, SummarizationFailed) and error.raw_replies:
+        failure = failure_from(stage, error, meeting_folder)
+        if isinstance(error, SummarizationFailed) and error.reason == "invalid_json" and error.raw_replies:
             # spec 0002: the bad replies are saved next to the transcript so they can be inspected.
             try:
                 write_raw_response(error.raw_replies, meeting_folder)
             except OSError as write_error:
-                raise failure_from(stage, write_error, meeting_folder) from write_error
-        raise failure_from(stage, error, meeting_folder) from error
+                failure.raw_response_error = type(write_error).__name__
+        raise failure from error
 
 
 def create_meeting_folder(
@@ -97,10 +144,6 @@ def local_now() -> datetime:
     return datetime.now().astimezone()
 
 
-def print_to_stderr(line: str) -> None:
-    print(line, file=sys.stderr)
-
-
 def process_file(
     audio_path: Path,
     *,
@@ -108,8 +151,8 @@ def process_file(
     client: str | None,
     confidential: bool,
     settings: Settings,
-    transcribe: Callable = transcribe_audio_file,
-    make_provider: Callable = build_provider,
+    transcribe: Transcribe = transcribe_audio_file,
+    make_provider: MakeProvider = build_provider,
     now: Callable[[], datetime] = local_now,
     token: Callable[[], str] = new_meeting_token,
     progress: Callable[[str], None] = print_to_stderr,
@@ -117,19 +160,27 @@ def process_file(
     """Transcribe, summarize and render one recording; return the note's path (spec 0006 AC-1)."""
     # ADR-009, spec 0006 AC-8: a second guard behind the CLI check, before anything is read or built.
     if confidential:
-        raise ProcessFailed(None, "confidential_refused", "confidential mode is not available yet (feature 16)")
+        raise ConfidentialRefused()
     # spec 0006 AC-2: the file's modified time, local and aware, feeds the id and both models' date.
-    recorded_at = datetime.fromtimestamp(audio_path.stat().st_mtime).astimezone()
+    try:
+        modified_at = audio_path.stat().st_mtime
+    except OSError as error:
+        # The CLI checked the file, but it can vanish or lose permission before this line.
+        raise SetupFailed("reading_recording", error) from error
+    recorded_at = datetime.fromtimestamp(modified_at).astimezone()
     # spec 0006 AC-6: built before any folder or transcription, so a missing key fails in a second.
     # ADR-009: the flag is passed through as well, so the router's refusal stays a further layer.
     try:
         provider = make_provider(settings, confidential=confidential)
+    except ProviderError as error:
+        raise ProcessFailed("summarizing", error.reason, error.detail) from error
     except Exception as error:
-        raise failure_from("summarizing", error, None) from error
+        # spec 0006 AC-6: anything else, OSError included, gives its class name and no detail.
+        raise ProcessFailed("summarizing", type(error).__name__, "") from error
     try:
         meeting_id, meeting_folder = create_meeting_folder(settings.paths.data_root / "meetings", recorded_at, token)
     except OSError as error:
-        raise ProcessFailed(None, type(error).__name__, "") from error
+        raise SetupFailed("creating_meeting_folder", error) from error
 
     progress("Transcribing\u2026")
     with running_stage("transcribing", meeting_folder):

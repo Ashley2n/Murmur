@@ -22,7 +22,7 @@ from process_helpers import (
 )
 
 from murmur.cli import main
-from murmur.process import ProcessFailed, process_file
+from murmur.process import ConfidentialRefused, ProcessFailed, process_file
 from murmur.providers.base import ProviderError
 from murmur.transcribe import TranscriptionFailed
 
@@ -406,6 +406,31 @@ def test_spec0006_ac6_locked_keychain_prints_class_name_without_detail(tmp_path,
     assert capsys.readouterr().err == "Failed at summarizing: KeyringLocked\n"
 
 
+def test_spec0006_ac6_os_error_building_the_provider_prints_class_name_without_detail(tmp_path, monkeypatch, capsys):
+    error = PermissionError("Operation not permitted: /Users/someone/Library/Keychains")
+
+    exit_code = run_with_fakes(tmp_path, monkeypatch, provider_factory=RaisingProviderFactory(error))
+
+    assert exit_code == 1
+    assert capsys.readouterr().err == "Failed at summarizing: PermissionError\n"
+    assert no_meetings_folder(tmp_path)
+
+
+def test_spec0006_ac5_recording_gone_after_the_check_exits_1_with_nothing_made(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("MURMUR_CONFIG", str(write_test_config(tmp_path)))
+    recording = write_recording(tmp_path)
+
+    def process_after_the_file_vanished(audio_path, **arguments):
+        audio_path.unlink()
+        return process_file(audio_path, transcribe=FakeTranscriber(), make_provider=FakeProviderFactory(), **arguments)
+
+    exit_code = main(["process", str(recording)], process=process_after_the_file_vanished)
+
+    assert exit_code == 1
+    assert capsys.readouterr().err == "Could not read the recording: FileNotFoundError\n"
+    assert no_meetings_folder(tmp_path)
+
+
 def test_spec0006_ac6_meeting_folder_that_cannot_be_made_exits_1(tmp_path, monkeypatch, capsys):
     (tmp_path / "data" / "meetings" / "2026-10-12_1430_a1b2").mkdir(parents=True)
     transcriber = FakeTranscriber()
@@ -450,6 +475,24 @@ def test_spec0006_ac7_invalid_json_keeps_transcript_and_raw_response(tmp_path, m
     assert not list((tmp_path / "vault").rglob("*.md"))
 
 
+def test_spec0006_ac7_unsaved_raw_response_is_named_after_the_invalid_json_failure(spy_process_run, capsys):
+    recording, _, _ = spy_process_run
+    folder = Path("/data/meetings/2026-10-12_1430_a1b2")
+
+    def failing_process(audio_path, **arguments):
+        raise ProcessFailed("summarizing", "invalid_json", "reply was not JSON", folder, "PermissionError")
+
+    exit_code = main(["process", str(recording)], process=failing_process)
+
+    assert exit_code == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "Failed at summarizing: invalid_json",
+        "reply was not JSON",
+        "Could not save raw_response.txt: PermissionError",
+        f"Meeting folder: {folder}",
+    ]
+
+
 def test_spec0006_ac7_nfr08_validation_error_text_never_reaches_output_or_logs(
     tmp_path, monkeypatch, capsys, caplog
 ):
@@ -480,7 +523,7 @@ def test_spec0006_ac8_process_file_refusal_maps_to_the_confidential_message(spy_
     recording, _, _ = spy_process_run
 
     def refusing_process(audio_path, **arguments):
-        raise ProcessFailed(None, "confidential_refused", "not yet")
+        raise ConfidentialRefused()
 
     exit_code = main(["process", str(recording)], process=refusing_process)
 

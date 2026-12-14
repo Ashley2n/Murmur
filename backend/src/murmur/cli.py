@@ -14,9 +14,12 @@ import keyring.errors
 from pydantic import ValidationError
 
 from murmur.config import KEYCHAIN_SERVICE, load_settings
+from murmur.console import CONFIDENTIAL_REFUSED
+from murmur.console import print_to_stderr as print_error
 
 if TYPE_CHECKING:
-    from murmur.process import ProcessFailed
+    # Types only: importing murmur.process at run time loads mlx-whisper (spec 0006 API surface).
+    from murmur.process import ProcessFailed, ProcessFile, SetupStep
 
 # Spec 0002 AC-10: only providers that need a cloud key are accepted.
 KEY_PROVIDERS = ["openrouter"]
@@ -25,7 +28,12 @@ KEY_PROVIDERS = ["openrouter"]
 EXIT_CHECK_FAILED = 2
 EXIT_STAGE_FAILED = 1
 EXIT_INTERRUPTED = 130
-CONFIDENTIAL_REFUSED = "--confidential is not available yet (feature 16); nothing was processed."
+
+# spec 0006 AC-6: what each setup step was doing when it failed.
+SETUP_STEP_MESSAGES: dict["SetupStep", str] = {
+    "reading_recording": "Could not read the recording",
+    "creating_meeting_folder": "Could not create the meeting folder",
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -63,10 +71,6 @@ def set_key(provider: str, getpass: Callable[[str], str]) -> int:
     return 0
 
 
-def print_error(line: str) -> None:
-    print(line, file=sys.stderr)
-
-
 def first_line(text: str) -> str:
     """spec 0006 AC-5, AC-7: detail text is printed as its first line only."""
     lines = text.splitlines()
@@ -83,7 +87,7 @@ def check_client(client: str | None) -> str | None:
     return client
 
 
-def run_process(args: argparse.Namespace, process: Callable[..., Path] | None) -> int:
+def run_process(args: argparse.Namespace, process: "ProcessFile | None") -> int:
     """spec 0006 AC-1, AC-5 to AC-8: checks first (exit 2), then the stages (exit 1 on failure)."""
     # ADR-009, spec 0006 AC-8: refused before the config is read or the pipeline is imported.
     if args.confidential:
@@ -120,7 +124,7 @@ def run_process(args: argparse.Namespace, process: Callable[..., Path] | None) -
         from murmur.process import process_file
 
         process = process_file
-    from murmur.process import ProcessFailed
+    from murmur.process import ConfidentialRefused, ProcessFailed, ProcessInterrupted, SetupFailed
 
     try:
         note_path = process(
@@ -130,38 +134,44 @@ def run_process(args: argparse.Namespace, process: Callable[..., Path] | None) -
             confidential=args.confidential,
             settings=settings,
         )
+    except ConfidentialRefused:
+        print_error(CONFIDENTIAL_REFUSED)
+        return EXIT_CHECK_FAILED
+    except SetupFailed as failure:
+        print_error(f"{SETUP_STEP_MESSAGES[failure.step]}: {failure.reason}")
+        return EXIT_STAGE_FAILED
     except ProcessFailed as failure:
-        return report_failure(failure)
-    except KeyboardInterrupt as interrupt:
-        print_error("Interrupted.")
-        meeting_folder = getattr(interrupt, "meeting_folder", None)
-        if meeting_folder is not None:
-            print_error(f"Meeting folder: {meeting_folder}")
-        return EXIT_INTERRUPTED
+        return report_stage_failure(failure)
+    except ProcessInterrupted as interrupt:
+        return report_interrupted(interrupt.meeting_folder)
     print(note_path)
     return 0
 
 
-def report_failure(failure: "ProcessFailed") -> int:
+def report_stage_failure(failure: "ProcessFailed") -> int:
     """spec 0006 AC-6, AC-7: stage and reason, the detail's first line, then where the kept files are."""
-    if failure.stage is None:
-        if failure.reason == "confidential_refused":
-            print_error(CONFIDENTIAL_REFUSED)
-            return EXIT_CHECK_FAILED
-        print_error(f"Could not create the meeting folder: {failure.reason}")
-        return EXIT_STAGE_FAILED
     print_error(f"Failed at {failure.stage}: {failure.reason}")
     if first_line(failure.detail):
         print_error(first_line(failure.detail))
+    if failure.raw_response_error is not None:
+        print_error(f"Could not save raw_response.txt: {failure.raw_response_error}")
     if failure.meeting_folder is not None:
         print_error(f"Meeting folder: {failure.meeting_folder}")
     return EXIT_STAGE_FAILED
 
 
+def report_interrupted(meeting_folder: Path | None = None) -> int:
+    """spec 0006 AC-7: Ctrl+C, naming the meeting folder once one was made."""
+    print_error("Interrupted.")
+    if meeting_folder is not None:
+        print_error(f"Meeting folder: {meeting_folder}")
+    return EXIT_INTERRUPTED
+
+
 def main(
     argv: list[str] | None = None,
     getpass: Callable[[str], str] = getpass_module.getpass,
-    process: Callable[..., Path] | None = None,
+    process: "ProcessFile | None" = None,
 ) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "set-key":
@@ -170,7 +180,6 @@ def main(
         try:
             return run_process(args, process)
         except KeyboardInterrupt:
-            # spec 0006 AC-7: Ctrl+C during the checks; nothing was made yet.
-            print_error("Interrupted.")
-            return EXIT_INTERRUPTED
+            # spec 0006 AC-7: Ctrl+C during the checks or before the folder; nothing was made yet.
+            return report_interrupted()
     raise AssertionError(f"Unhandled command {args.command!r}")  # argparse rejects unknown commands first

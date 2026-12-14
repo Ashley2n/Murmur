@@ -18,8 +18,16 @@ from process_helpers import (
 )
 
 from murmur.config import load_settings
-from murmur.process import ProcessFailed, create_meeting_folder, process_file
+from murmur.process import (
+    ConfidentialRefused,
+    ProcessFailed,
+    SetupFailed,
+    create_meeting_folder,
+    process_file,
+    running_stage,
+)
 from murmur.providers.base import ProviderError
+from murmur.summarize import SummarizationFailed
 from murmur.transcribe import TranscriptionFailed
 
 RECORDED_AT = datetime(2026, 10, 12, 14, 30, tzinfo=UTC)
@@ -178,9 +186,35 @@ def test_spec0006_ac8_confidential_true_is_refused_before_any_work(tmp_path):
 
     failure = failed_run(tmp_path, confidential=True, transcribe=transcriber, make_provider=provider_factory)
 
+    assert isinstance(failure, ConfidentialRefused)
     assert (failure.stage, failure.reason, failure.meeting_folder) == (None, "confidential_refused", None)
     assert provider_factory.calls == []
     assert transcriber.calls == []
+    assert not tmp_path.joinpath(*MEETINGS_ROOT_NAME).exists()
+
+
+def test_spec0006_ac5_recording_gone_before_its_time_is_read_fails_with_nothing_made(tmp_path):
+    settings = load_settings(write_test_config(tmp_path))
+    provider_factory = FakeProviderFactory()
+
+    with pytest.raises(SetupFailed) as failure:
+        process_file(
+            tmp_path / "gone.m4a",
+            meeting_type="general",
+            client=None,
+            confidential=False,
+            settings=settings,
+            transcribe=FakeTranscriber(),
+            make_provider=provider_factory,
+        )
+
+    assert (failure.value.step, failure.value.reason, failure.value.detail) == (
+        "reading_recording",
+        "FileNotFoundError",
+        "",
+    )
+    assert failure.value.meeting_folder is None
+    assert provider_factory.calls == []
     assert not tmp_path.joinpath(*MEETINGS_ROOT_NAME).exists()
 
 
@@ -209,13 +243,23 @@ def test_spec0006_ac6_locked_keychain_fails_at_summarizing_with_class_name_and_n
     assert not tmp_path.joinpath(*MEETINGS_ROOT_NAME).exists()
 
 
+def test_spec0006_ac6_os_error_building_the_provider_gives_class_name_and_no_detail(tmp_path):
+    error = PermissionError("Operation not permitted: /Users/someone/Library/Keychains")
+
+    failure = failed_run(tmp_path, make_provider=RaisingProviderFactory(error))
+
+    assert (failure.stage, failure.reason, failure.detail) == ("summarizing", "PermissionError", "")
+    assert not tmp_path.joinpath(*MEETINGS_ROOT_NAME).exists()
+
+
 def test_spec0006_ac6_meeting_folder_that_cannot_be_made_fails_with_no_stage(tmp_path):
     meeting_folder_of(tmp_path).mkdir(parents=True)
     transcriber = FakeTranscriber()
 
     failure = failed_run(tmp_path, transcribe=transcriber)
 
-    assert (failure.stage, failure.reason, failure.detail) == (None, "FileExistsError", "")
+    assert isinstance(failure, SetupFailed)
+    assert (failure.step, failure.reason, failure.detail) == ("creating_meeting_folder", "FileExistsError", "")
     assert failure.meeting_folder is None
     assert transcriber.calls == []
 
@@ -304,3 +348,31 @@ def test_spec0006_ac7_ctrl_c_during_a_stage_carries_the_meeting_folder(tmp_path)
         run_process_file(tmp_path, transcribe=RaisingTranscriber(KeyboardInterrupt()))
 
     assert interrupt.value.meeting_folder == meeting_folder_of(tmp_path)
+
+
+def test_spec0006_ac7_raw_response_is_saved_only_for_invalid_json(tmp_path):
+    error = SummarizationFailed("provider_error", "upstream 502", raw_replies=["a reply"])
+
+    with pytest.raises(ProcessFailed) as failure:
+        with running_stage("summarizing", tmp_path):
+            raise error
+
+    assert (failure.value.stage, failure.value.reason) == ("summarizing", "provider_error")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_spec0006_ac7_raw_response_that_cannot_be_saved_keeps_the_invalid_json_failure(tmp_path):
+    missing_folder = tmp_path / "gone"
+    error = SummarizationFailed("invalid_json", "reply was not JSON", raw_replies=["not json"])
+
+    with pytest.raises(ProcessFailed) as failure:
+        with running_stage("summarizing", missing_folder):
+            raise error
+
+    assert (failure.value.stage, failure.value.reason, failure.value.detail) == (
+        "summarizing",
+        "invalid_json",
+        "reply was not JSON",
+    )
+    assert failure.value.raw_response_error == "FileNotFoundError"
+    assert failure.value.meeting_folder == missing_folder
