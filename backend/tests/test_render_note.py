@@ -277,3 +277,25 @@ def test_ac9_tmp_that_cannot_be_removed_after_the_link_returns_the_note_and_warn
     [warning] = render_records(caplog, "note_tmp_not_removed")
     assert warning.levelno == logging.WARNING
     assert (warning.meeting_id, warning.stage) == (MEETING_ID, "writing")
+
+
+def test_ac10_leftover_tmp_that_cannot_be_removed_on_reuse_warns_and_still_returns_the_note(
+    paths, folder, monkeypatch, caplog
+):
+    first = render(paths)
+    (folder / TMP_NAME).write_text("partial", encoding="utf-8")
+    real_unlink = Path.unlink
+
+    def unlink_fails_for_the_note_tmp(self, missing_ok=False):
+        if self.name == TMP_NAME:
+            raise PermissionError("locked")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink_fails_for_the_note_tmp)
+    caplog.set_level(logging.INFO, logger="murmur.render")
+
+    assert render(paths) == first
+    [warning] = render_records(caplog, "note_tmp_not_removed")
+    assert warning.levelno == logging.WARNING
+    assert (warning.meeting_id, warning.stage) == (MEETING_ID, "writing")
+    assert len(render_records(caplog, "note_reused")) == 1

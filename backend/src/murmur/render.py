@@ -298,7 +298,10 @@ def write_note(
     existing = existing_note(folder, details)
     if existing is not None:
         # AC-10: a crash after the link but before meeting.json recorded the path must not leave a second note.
-        tmp_path.unlink(missing_ok=True)
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("note_tmp_not_removed", extra=log_fields(details.meeting_id))
         logger.info("note_reused", extra=log_fields(details.meeting_id))
         return existing
     folder.mkdir(parents=True, exist_ok=True)
