@@ -93,7 +93,7 @@ def test_ac4_general_fixture_renders_byte_for_byte_to_the_golden_example():
         ("#budget C# #1 #é", "\\#budget C\\# \\#1 \\#é"),
         ('`$= dv.el("b","x")`', '\\`\\$= dv.el("b","x")\\`'),
         ("![[secret]]", "!\\[\\[secret]]"),
-        ("[click](https://x)", "\\[click](https://x)"),
+        ("[click](https://x)", "\\[click](https\\://x)"),
         ("[^1]", "\\[^1]"),
         ("$$x$$", "\\$\\$x\\$\\$"),
         ("%%hide%%", "\\%\\%hide\\%\\%"),
@@ -111,6 +111,18 @@ def test_ac4_general_fixture_renders_byte_for_byte_to_the_golden_example():
         ("===", "\\==="),
         ("  - indented", "  \\- indented"),
         ("first\n> quote\n2. item", "first\n\\> quote\n2\\. item"),
+        # Tables: every pipe, anywhere in the line.
+        ("| a | b |", "\\| a \\| b \\|"),
+        ("| --- | --- |", "\\| --- \\| --- \\|"),
+        ("\\|", "\\\\\\|"),
+        # Bare-URL autolinks: the colon of any scheme, and the dot after a word-start `www`.
+        ("https://x.y/z", "https\\://x.y/z"),
+        ("see HTTP://x.y", "see HTTP\\://x.y"),
+        ("obsidian://open?vault=x", "obsidian\\://open?vault=x"),
+        ("git+ssh://host", "git+ssh\\://host"),
+        ("www.example.com", "www\\.example.com"),
+        ("(WWW.example.com) _www.x", "(WWW\\.example.com) _www\\.x"),
+        ("awww.x wwwx.y", "awww.x wwwx.y"),
         # Only at the start of a line: mid-line markers stay as they are.
         ("a - b > c 1. d", "a - b > c 1. d"),
     ],
@@ -147,6 +159,10 @@ INJECTION_LINES = [
     "___",
     "~~~",
     "> [!warning]",
+    "| a | b |",
+    "| --- | --- |",
+    "https://x.y/z",
+    "www.example.com",
 ]
 
 
@@ -189,7 +205,8 @@ def test_ac16_injection_text_in_every_body_string_renders_as_plain_text():
     assert not any(line.startswith((">", "1.", "___", "~~~")) for line in lines)
     model_lines = [line.removeprefix("- ") for line in lines if line and not line.startswith(("## ", "- [ ]", "Transcript: ", "---"))]
     model_text = "\n".join(model_lines)
-    assert unescaped("`[#$", model_text) == []
+    assert unescaped("`[#$|", model_text) == []
+    assert re.findall(r"[a-z]://|(?<![a-z0-9])www\.", model_text, re.IGNORECASE) == []
     assert "%%" not in body and "::" not in body and "<" not in body
     assert "&lt;b>Dana&lt;/b> &amp; co" in model_text
     bodies = section_bodies(body)

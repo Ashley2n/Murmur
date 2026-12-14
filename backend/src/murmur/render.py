@@ -130,6 +130,9 @@ DATAVIEW_FIELD_COLON = re.compile(r":(?=:)")
 # AC-16 step 6: quotes, callouts, lists, rules, setext headings and code fences only count at a line start.
 LINE_START_MARKER = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>[>\-+*=_~])", re.MULTILINE)
 LINE_START_NUMBERED = re.compile(r"^(?P<number>[ \t]*\d+)(?P<delimiter>[.)])", re.MULTILINE)
+# AC-16 step 8: the colon of any `scheme://`, and the dot of a `www.` with no letter or digit before it.
+AUTOLINK_SCHEME = re.compile(r"(?P<scheme>[a-z][a-z0-9+.-]*):(?=//)", re.IGNORECASE)
+AUTOLINK_WWW = re.compile(r"(?<![a-z0-9])(?P<www>www)\.", re.IGNORECASE)
 
 
 def render_note_markdown(summary: Summary, transcript: Transcript, details: NoteDetails) -> RenderedNote:
@@ -262,7 +265,10 @@ def escape_model_text(text: str) -> str:
     text = text.replace("%%", "\\%\\%")
     text = DATAVIEW_FIELD_COLON.sub(":\\\\", text)
     text = LINE_START_MARKER.sub(r"\g<indent>\\\g<marker>", text)
-    return LINE_START_NUMBERED.sub(r"\g<number>\\\g<delimiter>", text)
+    text = LINE_START_NUMBERED.sub(r"\g<number>\\\g<delimiter>", text)
+    text = text.replace("|", "\\|")
+    text = AUTOLINK_SCHEME.sub(r"\g<scheme>\\:", text)
+    return AUTOLINK_WWW.sub(r"\g<www>\\.", text)
 # --- Writing the note into the vault (spec 0005 AC-8, AC-9, AC-12, AC-14) ---
 
 
