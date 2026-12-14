@@ -5,6 +5,7 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import BaseModel, ValidationError
 from render_helpers import general_content, make_transcript
 
 from murmur.providers.base import Completion
@@ -57,9 +58,12 @@ class FakeProvider:
     context_tokens = 200_000
     max_output_tokens = 8000
 
+    def __init__(self, reply_text=None):
+        self.reply_text = reply_text
+
     def complete(self, messages, *, json_schema, max_tokens):
         return Completion(
-            text=json.dumps(general_content()),
+            text=self.reply_text or json.dumps(general_content()),
             model="openrouter/free",
             input_tokens=1200,
             output_tokens=300,
@@ -70,9 +74,47 @@ class FakeProvider:
 class FakeProviderFactory:
     """Stands in for `build_provider` and records every call's arguments."""
 
-    def __init__(self):
+    def __init__(self, reply_text=None):
         self.calls = []
+        self.reply_text = reply_text
 
     def __call__(self, settings, *, confidential):
         self.calls.append({"settings": settings, "confidential": confidential})
-        return FakeProvider()
+        return FakeProvider(self.reply_text)
+
+
+class RaisingTranscriber(FakeTranscriber):
+    """A transcriber that records the call, then raises the given error."""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def __call__(self, audio_path, transcription_settings):
+        self.calls.append((audio_path, transcription_settings))
+        raise self.error
+
+
+class RaisingProviderFactory(FakeProviderFactory):
+    """Stands in for `build_provider` when it fails (missing key, locked Keychain)."""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def __call__(self, settings, *, confidential):
+        self.calls.append({"settings": settings, "confidential": confidential})
+        raise self.error
+
+
+def validation_error_quoting(text):
+    """A pydantic ValidationError whose message echoes `text`, as a stage's model check could (NFR-08)."""
+
+    class Checked(BaseModel):
+        number: int
+
+    try:
+        Checked(number=text)
+    except ValidationError as error:
+        return error
+    raise AssertionError("expected a ValidationError")

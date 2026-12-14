@@ -3,18 +3,24 @@ from datetime import UTC, date, datetime
 
 import pytest
 import yaml
+import keyring.errors
 from process_helpers import (
     FIXED_NOW,
     RECORDED_TIMESTAMP,
+    TRANSCRIPT_WORDS,
     FakeProviderFactory,
     FakeTranscriber,
+    RaisingProviderFactory,
+    RaisingTranscriber,
+    validation_error_quoting,
     write_recording,
     write_test_config,
 )
 
 from murmur.config import load_settings
-from murmur.process import create_meeting_folder, process_file
+from murmur.process import ProcessFailed, create_meeting_folder, process_file
 from murmur.providers.base import ProviderError
+from murmur.transcribe import TranscriptionFailed
 
 RECORDED_AT = datetime(2026, 10, 12, 14, 30, tzinfo=UTC)
 
@@ -152,14 +158,149 @@ def test_spec0006_ac4_note_shows_meeting_details_and_links_the_transcript(tmp_pa
     assert f"]({(folder / 'transcript.md').as_uri()})" in note_path.read_text()
 
 
-def test_spec0006_adr009_confidential_reaches_the_router_before_any_work(tmp_path):
-    def refusing_router(settings, *, confidential):
-        assert confidential is True
-        raise ProviderError("confidential_refused", "never to a cloud provider")
+def failed_run(tmp_path, **overrides):
+    with pytest.raises(ProcessFailed) as failure:
+        run_process_file(tmp_path, **overrides)
+    return failure.value
 
+
+MEETINGS_ROOT_NAME = ("data", "meetings")
+MEETING_FOLDER_NAME = "2026-10-12_1430_a1b2"
+
+
+def meeting_folder_of(tmp_path):
+    return tmp_path.joinpath(*MEETINGS_ROOT_NAME, MEETING_FOLDER_NAME)
+
+
+def test_spec0006_ac8_confidential_true_is_refused_before_any_work(tmp_path):
     transcriber = FakeTranscriber()
-    with pytest.raises(ProviderError):
-        run_process_file(tmp_path, confidential=True, make_provider=refusing_router, transcribe=transcriber)
+    provider_factory = FakeProviderFactory()
 
+    failure = failed_run(tmp_path, confidential=True, transcribe=transcriber, make_provider=provider_factory)
+
+    assert (failure.stage, failure.reason, failure.meeting_folder) == (None, "confidential_refused", None)
+    assert provider_factory.calls == []
     assert transcriber.calls == []
-    assert not (tmp_path / "data" / "meetings").exists()
+    assert not tmp_path.joinpath(*MEETINGS_ROOT_NAME).exists()
+
+
+def test_spec0006_ac6_missing_key_fails_at_summarizing_before_folder_or_transcription(tmp_path):
+    transcriber = FakeTranscriber()
+    error = ProviderError("api_key_missing", "run `murmur set-key openrouter`")
+
+    failure = failed_run(tmp_path, make_provider=RaisingProviderFactory(error), transcribe=transcriber)
+
+    assert (failure.stage, failure.reason, failure.detail) == (
+        "summarizing",
+        "api_key_missing",
+        "run `murmur set-key openrouter`",
+    )
+    assert failure.meeting_folder is None
+    assert transcriber.calls == []
+    assert not tmp_path.joinpath(*MEETINGS_ROOT_NAME).exists()
+
+
+def test_spec0006_ac6_locked_keychain_fails_at_summarizing_with_class_name_and_no_detail(tmp_path):
+    error = keyring.errors.KeyringLocked("Keychain locked for murmur")
+
+    failure = failed_run(tmp_path, make_provider=RaisingProviderFactory(error))
+
+    assert (failure.stage, failure.reason, failure.detail) == ("summarizing", "KeyringLocked", "")
+    assert not tmp_path.joinpath(*MEETINGS_ROOT_NAME).exists()
+
+
+def test_spec0006_ac6_meeting_folder_that_cannot_be_made_fails_with_no_stage(tmp_path):
+    meeting_folder_of(tmp_path).mkdir(parents=True)
+    transcriber = FakeTranscriber()
+
+    failure = failed_run(tmp_path, transcribe=transcriber)
+
+    assert (failure.stage, failure.reason, failure.detail) == (None, "FileExistsError", "")
+    assert failure.meeting_folder is None
+    assert transcriber.calls == []
+
+
+def test_spec0006_ac7_transcription_failure_keeps_the_empty_meeting_folder(tmp_path):
+    error = TranscriptionFailed("no_speech", "no speech found in the recording")
+
+    failure = failed_run(tmp_path, transcribe=RaisingTranscriber(error))
+
+    folder = meeting_folder_of(tmp_path)
+    assert (failure.stage, failure.reason, failure.detail) == (
+        "transcribing",
+        "no_speech",
+        "no speech found in the recording",
+    )
+    assert failure.meeting_folder == folder
+    assert list(folder.iterdir()) == []
+
+
+def test_spec0006_ac7_unknown_error_in_a_stage_gives_class_name_and_no_detail(tmp_path):
+    failure = failed_run(tmp_path, transcribe=RaisingTranscriber(RuntimeError("Metal device lost")))
+
+    assert (failure.stage, failure.reason, failure.detail) == ("transcribing", "RuntimeError", "")
+    assert failure.meeting_folder == meeting_folder_of(tmp_path)
+
+
+def test_spec0006_ac7_os_error_in_a_stage_gives_class_name_and_its_message(tmp_path):
+    error = PermissionError("Operation not permitted: test-recording.m4a")
+
+    failure = failed_run(tmp_path, transcribe=RaisingTranscriber(error))
+
+    assert (failure.stage, failure.reason, failure.detail) == (
+        "transcribing",
+        "PermissionError",
+        "Operation not permitted: test-recording.m4a",
+    )
+
+
+def test_spec0006_ac7_nfr08_validation_error_from_meeting_text_carries_no_detail(tmp_path):
+    error = validation_error_quoting(TRANSCRIPT_WORDS)
+
+    failure = failed_run(tmp_path, transcribe=RaisingTranscriber(error))
+
+    assert (failure.stage, failure.reason, failure.detail) == ("transcribing", "ValidationError", "")
+    assert TRANSCRIPT_WORDS not in str(failure)
+
+
+def test_spec0006_ac7_invalid_json_keeps_transcript_and_saves_raw_response(tmp_path):
+    failure = failed_run(tmp_path, make_provider=FakeProviderFactory(reply_text="not json at all"))
+
+    folder = meeting_folder_of(tmp_path)
+    assert (failure.stage, failure.reason) == ("summarizing", "invalid_json")
+    assert failure.meeting_folder == folder
+    assert sorted(path.name for path in folder.iterdir()) == ["raw_response.txt", "transcript.json", "transcript.md"]
+    assert "not json at all" in (folder / "raw_response.txt").read_text()
+    assert not list((tmp_path / "vault").rglob("*.md"))
+
+
+def test_spec0006_ac7_render_failure_fails_at_writing_and_keeps_stage_files(tmp_path):
+    recording = write_recording(tmp_path)
+    settings = load_settings(write_test_config(tmp_path))
+    (tmp_path / "vault").rmdir()
+
+    with pytest.raises(ProcessFailed) as failure:
+        process_file(
+            recording,
+            meeting_type="general",
+            client=None,
+            confidential=False,
+            settings=settings,
+            transcribe=FakeTranscriber(),
+            make_provider=FakeProviderFactory(),
+            now=lambda: FIXED_NOW,
+            token=lambda: "a1b2",
+            progress=lambda line: None,
+        )
+
+    folder = meeting_folder_of(tmp_path)
+    assert (failure.value.stage, failure.value.reason) == ("writing", "vault_missing")
+    assert failure.value.meeting_folder == folder
+    assert sorted(path.name for path in folder.iterdir()) == ["summary.json", "transcript.json", "transcript.md"]
+
+
+def test_spec0006_ac7_ctrl_c_during_a_stage_carries_the_meeting_folder(tmp_path):
+    with pytest.raises(KeyboardInterrupt) as interrupt:
+        run_process_file(tmp_path, transcribe=RaisingTranscriber(KeyboardInterrupt()))
+
+    assert interrupt.value.meeting_folder == meeting_folder_of(tmp_path)

@@ -4,16 +4,28 @@ import argparse
 import getpass as getpass_module
 import logging
 import sys
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import keyring
 import keyring.errors
+from pydantic import ValidationError
 
 from murmur.config import KEYCHAIN_SERVICE, load_settings
 
+if TYPE_CHECKING:
+    from murmur.process import ProcessFailed
+
 # Spec 0002 AC-10: only providers that need a cloud key are accepted.
 KEY_PROVIDERS = ["openrouter"]
+
+# spec 0006: 2 = a check failed and nothing was done; 1 = a stage failed; 130 = Ctrl+C (128 + SIGINT).
+EXIT_CHECK_FAILED = 2
+EXIT_STAGE_FAILED = 1
+EXIT_INTERRUPTED = 130
+CONFIDENTIAL_REFUSED = "--confidential is not available yet (feature 16); nothing was processed."
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -51,20 +63,99 @@ def set_key(provider: str, getpass: Callable[[str], str]) -> int:
     return 0
 
 
-def run_process(args: argparse.Namespace, process: Callable[..., Path]) -> int:
-    """spec 0006 AC-1: stage lines go to stderr (from `process`), only the note path to stdout."""
+def print_error(line: str) -> None:
+    print(line, file=sys.stderr)
+
+
+def first_line(text: str) -> str:
+    """spec 0006 AC-5, AC-7: detail text is printed as its first line only."""
+    lines = text.splitlines()
+    return lines[0] if lines else ""
+
+
+def check_client(client: str | None) -> str | None:
+    """spec 0006 AC-5: blank means no client; otherwise the stripped name, which must be one line."""
+    if client is None or not client.strip():
+        return None
+    client = client.strip()
+    if "\n" in client or "\r" in client:
+        raise ValueError("--client must be one line")
+    return client
+
+
+def run_process(args: argparse.Namespace, process: Callable[..., Path] | None) -> int:
+    """spec 0006 AC-1, AC-5 to AC-8: checks first (exit 2), then the stages (exit 1 on failure)."""
+    # ADR-009, spec 0006 AC-8: refused before the config is read or the pipeline is imported.
+    if args.confidential:
+        print_error(CONFIDENTIAL_REFUSED)
+        return EXIT_CHECK_FAILED
     # spec 0006 AC-9: WARNING and up to stderr; the stage loggers keep meeting text out (NFR-08).
     logging.basicConfig(level=logging.WARNING)
-    settings = load_settings()
-    note_path = process(
-        args.path,
-        meeting_type=args.meeting_type,
-        client=args.client,
-        confidential=args.confidential,
-        settings=settings,
-    )
+    if not args.path.is_file():
+        print_error(f"No such file: {args.path}")
+        return EXIT_CHECK_FAILED
+
+    # Imported here so `set-key` and the `--confidential` refusal never load mlx-whisper (spec 0006 API surface).
+    from murmur.summarize import SummarizationFailed, load_prompt_template
+
+    try:
+        load_prompt_template(args.meeting_type)
+    except SummarizationFailed as error:
+        print_error(first_line(error.detail))
+        return EXIT_CHECK_FAILED
+    try:
+        settings = load_settings()
+    except (OSError, tomllib.TOMLDecodeError, ValidationError) as error:
+        print_error(f"Could not load the config: {type(error).__name__}: {first_line(str(error))}")
+        return EXIT_CHECK_FAILED
+    try:
+        client = check_client(args.client)
+    except ValueError as error:
+        print_error(str(error))
+        return EXIT_CHECK_FAILED
+    if client is not None and client not in settings.clients:
+        print_error(f"Note: client {client} is not in config.toml clients.")
+
+    if process is None:
+        from murmur.process import process_file
+
+        process = process_file
+    from murmur.process import ProcessFailed
+
+    try:
+        note_path = process(
+            args.path,
+            meeting_type=args.meeting_type,
+            client=client,
+            confidential=args.confidential,
+            settings=settings,
+        )
+    except ProcessFailed as failure:
+        return report_failure(failure)
+    except KeyboardInterrupt as interrupt:
+        print_error("Interrupted.")
+        meeting_folder = getattr(interrupt, "meeting_folder", None)
+        if meeting_folder is not None:
+            print_error(f"Meeting folder: {meeting_folder}")
+        return EXIT_INTERRUPTED
     print(note_path)
     return 0
+
+
+def report_failure(failure: "ProcessFailed") -> int:
+    """spec 0006 AC-6, AC-7: stage and reason, the detail's first line, then where the kept files are."""
+    if failure.stage is None:
+        if failure.reason == "confidential_refused":
+            print_error(CONFIDENTIAL_REFUSED)
+            return EXIT_CHECK_FAILED
+        print_error(f"Could not create the meeting folder: {failure.reason}")
+        return EXIT_STAGE_FAILED
+    print_error(f"Failed at {failure.stage}: {failure.reason}")
+    if first_line(failure.detail):
+        print_error(first_line(failure.detail))
+    if failure.meeting_folder is not None:
+        print_error(f"Meeting folder: {failure.meeting_folder}")
+    return EXIT_STAGE_FAILED
 
 
 def main(
@@ -76,10 +167,10 @@ def main(
     if args.command == "set-key":
         return set_key(args.provider, getpass)
     if args.command == "process":
-        if process is None:
-            # Imported here so `set-key` never loads mlx-whisper (spec 0006 API surface).
-            from murmur.process import process_file
-
-            process = process_file
-        return run_process(args, process)
+        try:
+            return run_process(args, process)
+        except KeyboardInterrupt:
+            # spec 0006 AC-7: Ctrl+C during the checks; nothing was made yet.
+            print_error("Interrupted.")
+            return EXIT_INTERRUPTED
     raise AssertionError(f"Unhandled command {args.command!r}")  # argparse rejects unknown commands first
