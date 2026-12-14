@@ -2,11 +2,11 @@
 _Steps derived from spec 0005 acceptance criteria. `/check verify` runs these; `/test` locks the durable ones. Run commands in `backend/`. AC-15 is the manual "done when": a scratch vault first, then once in the real vault. The vault housekeeping at the end is yours, not a code tick._
 
 ## Commands
-- [ ] `uv run pytest` → all unit tests pass, `real_model` and `real_network` tests show as deselected, no network and no Keychain prompt → AC-1 to AC-14, AC-16
-- [ ] `grep -rn "02-Areas" src/murmur/render.py src/murmur/templates/` → no match (the meetings folder comes from `paths.vault_meetings_subdir`) → AC-1, AC-12
+- [x] `uv run pytest` → all unit tests pass, `real_model` and `real_network` tests show as deselected, no network and no Keychain prompt → AC-1 to AC-14, AC-16
+- [x] `grep -rn "02-Areas" src/murmur/render.py src/murmur/templates/` → no match (the meetings folder comes from `paths.vault_meetings_subdir`) → AC-1, AC-12
 
 ## Setup (scratch vault and render command)
-- [ ] Make a scratch vault, two meeting folders with a `transcript.md` each, and a temp config pointing at the scratch vault:
+- [x] Make a scratch vault, two meeting folders with a `transcript.md` each, and a temp config pointing at the scratch vault:
   ```zsh
   export V=/tmp/murmur-verify-0005
   mkdir -p "$V/vault" "$V/meetings/2026-10-12_1430_a1b2" "$V/meetings/2026-10-12_1500_c0de"
@@ -14,7 +14,7 @@ _Steps derived from spec 0005 acceptance criteria. `/check verify` runs these; `
   sed "s|^vault = .*|vault = \"$V/vault\"|" config.example.toml > "$V/config.toml"
   export MURMUR_CONFIG="$V/config.toml"
   ```
-- [ ] Render one note per run with the public API (`render_note(summary, transcript, details, paths)`). The first argument is the meeting id, the second `confidential` or `normal`; the summary is the golden example's, plus one key point holding Obsidian syntax to prove it stays text:
+- [x] Render one note per run with the public API (`render_note(summary, transcript, details, paths)`). The first argument is the meeting id, the second `confidential` or `normal`; the summary is the golden example's, plus one key point holding Obsidian syntax to prove it stays text:
   ```zsh
   uv run python -c '
   import sys
@@ -54,8 +54,10 @@ _Steps derived from spec 0005 acceptance criteria. `/check verify` runs these; `
   ' 2026-10-12_1430_a1b2 normal
   ```
   → prints `$V/vault/02-Areas/Meetings/2026-10-12-acme-q4-scope-review.md`; `README.md` is beside it → AC-1, AC-8
-- [ ] Run it again with `2026-10-12_1500_c0de confidential` → prints `…/2026-10-12-acme-q4-scope-review-2.md` (same title, another meeting) → AC-2, AC-7
-- [ ] Run the first command again unchanged → prints the first path again, no `-3` file appears → AC-10
+- [x] Run it again with `2026-10-12_1500_c0de confidential` → prints `…/2026-10-12-acme-q4-scope-review-2.md` (same title, another meeting) → AC-2, AC-7
+- [x] Run the first command again unchanged → prints the first path again, no `-3` file appears → AC-10
+
+_Commands and setup above ran 2026-12-13 by `/check verify` (scratch vault in the session scratchpad instead of `/tmp`, plus one extra key point with a bare URL and `|`): 383 passed; renders gave the plain name, `-2`, then the plain name again; link count 1, no `.tmp` left._
 
 ## Scratch vault in Obsidian (manual, real Mac)
 - [ ] **⚠ CRITICAL (needs Ashley at the Mac)** Obsidian, Open folder as vault, `/tmp/murmur-verify-0005/vault`; Settings, Community plugins, install and enable Dataview → the vault opens with no errors
