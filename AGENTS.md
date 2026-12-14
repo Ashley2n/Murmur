@@ -37,6 +37,7 @@ Follow `docs/coding-standards.md`. The ones that matter most:
 - No hard-coded paths; everything goes through `murmur.config.Settings` (NFR-07).
 - Never log transcript text or secrets (NFR-08, NFR-05).
 - Confidential meetings never reach a cloud provider (ADR-009). This needs a unit test whenever routing changes.
+- Model text written into the vault always goes through `render.escape_model_text` (spec 0005 AC-16), and notes are never overwritten (`.tmp` then `os.link`). Note and README templates live in `murmur/templates/` (Jinja2, loaded with `importlib.resources`).
 - Ask before adding a package not named in `docs/sdd.md` §2.
 
 ## Workflow

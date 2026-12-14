@@ -1,7 +1,7 @@
 # 0005. Render the vault note
 
 **Date**: 2026-12-13
-**Status**: Proposed
+**Status**: In Progress
 
 ## Summary
 
