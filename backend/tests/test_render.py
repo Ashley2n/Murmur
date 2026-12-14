@@ -66,27 +66,27 @@ def test_ac13_duration_uses_the_largest_end_not_the_last_segment():
     assert format_duration(transcript_duration_seconds(transcript)) == "42m"
 
 
-def test_render_failed_carries_reason_and_a_capped_detail():
+def test_fr_job_03_render_failed_carries_reason_and_a_capped_detail():
     error = RenderFailed("vault_missing", "x" * (DETAIL_MAX_CHARACTERS + 50))
     assert error.reason == "vault_missing"
     assert error.detail == "x" * DETAIL_MAX_CHARACTERS
     assert str(error) == f"vault_missing: {error.detail}"
 
 
-def test_rendered_note_is_immutable():
+def test_ac9_rendered_note_is_immutable_between_render_and_write():
     note = RenderedNote(title="Acme Q4 Scope Review", markdown="---\n")
     with pytest.raises(dataclasses.FrozenInstanceError):
         note.title = "Other"  # type: ignore[misc]
 
 
-def test_note_details_accepts_a_valid_meeting():
+def test_ac3_note_details_accepts_a_valid_meeting():
     details = NoteDetails(**details_fields(client=None, consent=True))
     assert details.meeting_folder == Path("/tmp/vault-test/meetings/2026-10-12_1430_a1b2")
     assert details.client is None
     assert details.consent is True
 
 
-def test_note_details_rejects_unknown_fields():
+def test_ac3_note_details_rejects_unknown_fields():
     with pytest.raises(ValidationError):
         NoteDetails(**details_fields(title="Acme"))
 
@@ -95,32 +95,32 @@ def test_note_details_rejects_unknown_fields():
     "meeting_id",
     ["2026-10-12_1430_A1B2", "2026-10-12_1430_a1b", "2026-10-12-1430-a1b2", "2026-10-12_1430_a1b2\n"],
 )
-def test_note_details_rejects_a_malformed_meeting_id(meeting_id):
+def test_ac10_note_details_rejects_a_malformed_meeting_id(meeting_id):
     with pytest.raises(ValidationError):
         NoteDetails(**details_fields(meeting_id=meeting_id))
 
 
 @pytest.mark.parametrize("meeting_type", ["General", "1on1", "../x", "general\n", ""])
-def test_note_details_rejects_a_meeting_type_outside_the_pattern(meeting_type):
+def test_ac3_note_details_rejects_a_meeting_type_outside_the_pattern(meeting_type):
     with pytest.raises(ValidationError):
         NoteDetails(**details_fields(meeting_type=meeting_type))
 
 
-def test_note_details_rejects_a_date_that_differs_from_the_meeting_id():
+def test_ac1_note_details_rejects_a_date_that_differs_from_the_meeting_id():
     with pytest.raises(ValidationError, match="meeting_date"):
         NoteDetails(**details_fields(meeting_date=date(2026, 10, 13)))
 
 
-def test_note_details_expands_a_home_relative_meeting_folder():
+def test_ac6_note_details_expands_a_home_relative_meeting_folder():
     details = NoteDetails(**details_fields(meeting_folder=Path("~/Murmur-Data/meetings/x")))
     assert details.meeting_folder == Path.home() / "Murmur-Data/meetings/x"
 
 
-def test_note_details_rejects_a_relative_meeting_folder():
+def test_ac6_note_details_rejects_a_relative_meeting_folder():
     with pytest.raises(ValidationError, match="absolute"):
         NoteDetails(**details_fields(meeting_folder=Path("meetings/x")))
 
 
-def test_note_details_rejects_a_meeting_id_with_an_impossible_date():
+def test_ac10_note_details_rejects_a_meeting_id_with_an_impossible_date():
     with pytest.raises(ValidationError):
         NoteDetails(**details_fields(meeting_id="2026-13-45_1430_a1b2"))

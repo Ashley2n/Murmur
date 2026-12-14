@@ -27,7 +27,7 @@ def names_in(folder: Path) -> list[str]:
     return sorted(entry.name for entry in folder.iterdir())
 
 
-def test_render_note_writes_the_golden_note_and_creates_the_readme(paths, folder):
+def test_ac1_ac4_ac8_render_note_writes_the_golden_note_and_creates_the_readme(paths, folder):
     path = render(paths)
 
     assert path == folder / NOTE_NAME
