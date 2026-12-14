@@ -5,7 +5,7 @@ import logging
 import os
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from murmur.config import PathsConfig
 from murmur.providers.base import DETAIL_MAX_CHARACTERS
 from murmur.summarize import (
+    FRONTMATTER_PATTERN,
     MEETING_TYPE_PATTERN,
     PromptTemplate,
     SummarizationFailed,
@@ -266,9 +267,23 @@ def escape_model_text(text: str) -> str:
 
 
 README_NAME = "README.md"
+MAX_NAME_SUFFIX = 99
 WRITING_STAGE = "writing"
 
 logger = logging.getLogger("murmur.render")
+
+
+def render_note(
+    summary: Summary,
+    transcript: Transcript,
+    details: NoteDetails,
+    paths: PathsConfig,
+    today: Callable[[], date] = date.today,
+) -> Path:
+    """Public entry: the note's path in the vault, new or reused (spec 0005 interface)."""
+    # Rendering first runs every AC-11 check before the disk is touched.
+    note = render_note_markdown(summary, transcript, details)
+    return write_note(note, details, paths, today)
 
 
 def write_note(
@@ -279,21 +294,55 @@ def write_note(
 ) -> Path:
     """Write the note into the vault's meetings folder and return its path (AC-9)."""
     folder = meetings_folder_inside_vault(paths)
+    tmp_path = folder / f".{details.meeting_id}.md.tmp"
+    existing = existing_note(folder, details)
+    if existing is not None:
+        # AC-10: a crash after the link but before meeting.json recorded the path must not leave a second note.
+        tmp_path.unlink(missing_ok=True)
+        logger.info("note_reused", extra=log_fields(details.meeting_id))
+        return existing
     folder.mkdir(parents=True, exist_ok=True)
     readme_path = folder / README_NAME
     if not readme_path.exists():
-        try:
-            link_new_file(
-                folder / f".{README_NAME}.tmp", readme_path, render_meetings_readme(paths, today()), details.meeting_id
-            )
-        except FileExistsError:
-            pass  # AC-8: someone made it between the check and the link; theirs stays.
-        else:
+        created = link_new_file(
+            folder / f".{README_NAME}.tmp", [readme_path], render_meetings_readme(paths, today()), details.meeting_id
+        )
+        # AC-8: None means someone made it between the check and the link; theirs stays.
+        if created is not None:
             logger.info("meetings_readme_created", extra=log_fields(details.meeting_id))
-    final_path = folder / f"{details.meeting_date:%Y-%m-%d}-{slugify_title(note.title)}.md"
-    link_new_file(folder / f".{details.meeting_id}.md.tmp", final_path, note.markdown, details.meeting_id)
+    stem = f"{details.meeting_date:%Y-%m-%d}-{slugify_title(note.title)}"
+    final_path = link_new_file(tmp_path, note_names(folder, stem), note.markdown, details.meeting_id)
+    if final_path is None:
+        raise RenderFailed("name_collision", f"the name and suffixes -2 to -{MAX_NAME_SUFFIX} are all taken")
     logger.info("note_written", extra=log_fields(details.meeting_id))
     return final_path
+
+
+def existing_note(folder: Path, details: NoteDetails) -> Path | None:
+    """AC-10: the first note, in sorted name order, of this meeting's date whose frontmatter has its meeting_id."""
+    if not folder.is_dir():
+        return None
+    for candidate in sorted(folder.glob(f"{details.meeting_date:%Y-%m-%d}-*.md")):
+        if frontmatter_meeting_id(candidate) == details.meeting_id:
+            return candidate
+    return None
+
+
+def frontmatter_meeting_id(path: Path) -> object:
+    """AC-10: the file's frontmatter `meeting_id`, or None for any file that is not one of ours."""
+    try:
+        match = FRONTMATTER_PATTERN.match(path.read_text(encoding="utf-8"))
+        frontmatter = yaml.safe_load(match.group(1)) if match else None
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return None
+    return frontmatter.get("meeting_id") if isinstance(frontmatter, dict) else None
+
+
+def note_names(folder: Path, stem: str) -> Iterator[Path]:
+    """AC-2: `<stem>.md`, then `<stem>-2.md` up to `<stem>-99.md`; `-1` is never used."""
+    yield folder / f"{stem}.md"
+    for suffix in range(2, MAX_NAME_SUFFIX + 1):
+        yield folder / f"{stem}-{suffix}.md"
 
 
 def meetings_folder_inside_vault(paths: PathsConfig) -> Path:
@@ -322,12 +371,23 @@ def load_template(name: str) -> jinja2.Template:
     return environment.from_string(source)
 
 
-def link_new_file(tmp_path: Path, final_path: Path, text: str, meeting_id: str) -> None:
-    """AC-9: write a hidden .tmp, hard link it to a name that must not exist yet, then delete the .tmp."""
+def link_new_file(tmp_path: Path, candidates: Iterable[Path], text: str, meeting_id: str) -> Path | None:
+    """AC-9 and AC-2: write a hidden .tmp, hard link it to the first candidate name that does not exist, delete the .tmp.
+
+    Returns None when every candidate is taken. `os.link` never replaces an existing file, so a name taken
+    between any check and the link is skipped, never overwritten.
+    """
+    final_path = None
     try:
         with tmp_path.open("w", encoding="utf-8", newline="\n") as tmp_file:
             tmp_file.write(text)
-        os.link(tmp_path, final_path)
+        for candidate in candidates:
+            try:
+                os.link(tmp_path, candidate)
+            except FileExistsError:
+                continue
+            final_path = candidate
+            break
     except BaseException:
         # BaseException so Ctrl+C also cleans up. Test: test_ac9_failed_link_leaves_no_tmp_and_no_final_file
         tmp_path.unlink(missing_ok=True)
@@ -337,6 +397,7 @@ def link_new_file(tmp_path: Path, final_path: Path, text: str, meeting_id: str) 
     except OSError:
         # The final file is complete; a later run removes the .tmp (AC-10).
         logger.warning("note_tmp_not_removed", extra=log_fields(meeting_id))
+    return final_path
 
 
 def log_fields(meeting_id: str) -> dict[str, str]:
