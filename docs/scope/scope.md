@@ -19,7 +19,7 @@ _This file is the ticket list ([ADR-017](../adr.md#adr-017-planning-docs-and-tic
 | 3 | Transcription (M1.2) | Slice 1: M1 | done |
 | 4 | Summarize with OpenRouter (M1.3) | Slice 1: M1 | done |
 | 5 | Render the vault note (M1.4) | Slice 1: M1 | done |
-| 6 | `murmur process` end to end (M1.5) | Slice 1: M1 | planned |
+| 6 | `murmur process` end to end (M1.5) | Slice 1: M1 | in-progress |
 | 7 | Meeting folders and jobs (M1.6) | Slice 1: M1 | in-progress |
 | 8 | Inbox watcher (M1.7) | Slice 1: M1 | in-progress |
 | 9 | Background service (M1.8) | Slice 1: M1 | planned |
@@ -94,10 +94,17 @@ Render `summary.json` into a Markdown note with the vault's frontmatter using Ji
 - [x] Test it: `/test render the vault note` (2026-12-13: gap check against AC-1 to AC-16 found no missing case; 136 render tests, 383 total pass)
 spec [0005](../specs/0005-render-vault-note/index.md) · code in `backend/src/murmur/render.py`, `templates/`
 
-### 6. `murmur process` end to end (M1.5)
+### 6. `murmur process` end to end (M1.5) · in-progress
 `murmur process <file> [--type] [--client]` runs transcribe, summarize and render in one go. `--confidential` fails loudly until feature 16 exists.
 **Done when:** FR-ING-07 passes, and a real recording produces a note in `02-Areas/Meetings/`.
+- [x] Design it (spec): `/architect murmur process end to end` (2026-12-13; spec 0004's folder layout and id rule now, no `meeting.json`, audio left in place, reruns allowed, provider built before transcription; Sonnet cross check applied)
 - [ ] Build it: `/develop murmur process end to end`
+   - [ ] `meeting.new_meeting_id`, then `process_file` and the `process` subcommand working on fakes (AC-1 to AC-4, AC-9)
+   - [ ] Checks before work, `--confidential` in two layers, provider fail fast, failure messages, Ctrl+C, client rules, reruns (AC-5 to AC-8, AC-10)
+   - [ ] At the Mac: a real test recording into the vault, stdout one line (AC-11)
+- [ ] Verify it: `/check verify murmur process end to end`
+- [ ] Test it: `/test murmur process end to end`
+spec [0006](../specs/0006-murmur-process/index.md) · code in `backend/src/murmur/process.py`, `meeting.py`, `cli.py`
 
 ### 7. Meeting folders and jobs (M1.6) · in-progress
 Each input gets `meetings/<meeting_id>/` with `meeting.json`; a FIFO job runs the stages, resumes after a crash and never loses a meeting. Design in SDD §4.3, §9.
