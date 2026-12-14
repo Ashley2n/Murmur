@@ -99,8 +99,8 @@ spec [0005](../specs/0005-render-vault-note/index.md) · code in `backend/src/mu
 **Done when:** FR-ING-07 passes, and a real recording produces a note in `02-Areas/Meetings/`.
 - [x] Design it (spec): `/architect murmur process end to end` (2026-12-13; spec 0004's folder layout and id rule now, no `meeting.json`, audio left in place, reruns allowed, provider built before transcription; Sonnet cross check applied)
 - [ ] Build it: `/develop murmur process end to end`
-   - [ ] `meeting.new_meeting_id`, then `process_file` and the `process` subcommand working on fakes (AC-1 to AC-4, AC-9)
-   - [ ] Checks before work, `--confidential` in two layers, provider fail fast, failure messages, Ctrl+C, client rules, reruns (AC-5 to AC-8, AC-10)
+   - [x] `meeting.new_meeting_id`, then `process_file` and the `process` subcommand working on fakes (AC-1 to AC-4, AC-9)
+   - [x] Checks before work, `--confidential` in two layers, provider fail fast, failure messages, Ctrl+C, client rules, reruns (AC-5 to AC-8, AC-10)
    - [ ] At the Mac: a real test recording into the vault, stdout one line (AC-11)
 - [ ] Verify it: `/check verify murmur process end to end`
 - [ ] Test it: `/test murmur process end to end`
