@@ -18,7 +18,7 @@ _This file is the ticket list ([ADR-017](../adr.md#adr-017-planning-docs-and-tic
 | 2 | Coding standards & tooling | Foundation | in-progress |
 | 3 | Transcription (M1.2) | Slice 1: M1 | done |
 | 4 | Summarize with OpenRouter (M1.3) | Slice 1: M1 | done |
-| 5 | Render the vault note (M1.4) | Slice 1: M1 | in-progress |
+| 5 | Render the vault note (M1.4) | Slice 1: M1 | done |
 | 6 | `murmur process` end to end (M1.5) | Slice 1: M1 | planned |
 | 7 | Meeting folders and jobs (M1.6) | Slice 1: M1 | in-progress |
 | 8 | Inbox watcher (M1.7) | Slice 1: M1 | in-progress |
@@ -83,7 +83,7 @@ Build the prompt from `prompts/general.md`, call OpenRouter, repair and validate
 - [x] Test it: `/test summarize with openrouter` (2026-12-13)
 spec [0002](../specs/0002-summarize-openrouter/index.md) · decision [ADR-016](../adr.md#adr-016-openrouter-and-ollama-model-choice) · code in `backend/src/murmur/`
 
-### 5. Render the vault note (M1.4) · in-progress
+### 5. Render the vault note (M1.4) · done
 Render `summary.json` into a Markdown note with the vault's frontmatter using Jinja2, and write it atomically. Design in SDD §8.1.
 **Done when:** FR-OUT-01 to FR-OUT-05 pass, and the note opens cleanly in Obsidian.
 - [x] Design it (spec): `/architect render the vault note` (2026-12-13; `NoteDetails` input so it builds before feature 7, `consent: null` in M1, `#meeting` tasks, never overwrite via `os.link`, model text escaped; two Sonnet cross checks applied)
@@ -91,7 +91,7 @@ Render `summary.json` into a Markdown note with the vault's frontmatter using Ji
    - [x] Milestone 1, a note in the vault: `NoteDetails`, slug, duration, `note.md.j2` with golden file, summary checks, README, hidden `.tmp` + `os.link` write, logs, `verify.md` steps (AC-1, AC-3 to AC-9, AC-11 to AC-15)
    - [x] Milestone 2, safe on hostile text, reruns and collisions: `escape_model_text`, `-2` suffixes, same `meeting_id` reuse, SDD §8.1 updated (AC-2, AC-10, AC-16)
 - [x] Verify it: `/check verify render the vault note` (2026-12-13, PASS: scratch and real vault in Obsidian, escapes and Dataview duration held; evidence in `docs/specs/0005-render-vault-note/evidence/`)
-- [ ] Test it: `/test render the vault note`
+- [x] Test it: `/test render the vault note` (2026-12-13: gap check against AC-1 to AC-16 found no missing case; 136 render tests, 383 total pass)
 spec [0005](../specs/0005-render-vault-note/index.md) · code in `backend/src/murmur/render.py`, `templates/`
 
 ### 6. `murmur process` end to end (M1.5)
