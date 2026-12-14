@@ -222,6 +222,6 @@ Skateboard: milestone 1 gives you a real note you can open in Obsidian; mileston
 - [ ] Spec 0004 Follow-up "Feature 5 names its public render function": it is `render_note(summary, transcript, details, paths) -> Path`; the adapter loads `summary.json` and `transcript.json` from the folder and builds `NoteDetails` from `Meeting` (`meeting_date = recorded_at.date()`, `consent = None` until M2).
 - [ ] Feature 6 (`murmur process`): build `NoteDetails` from its flags, with `consent=None`.
 - [ ] M2: pass the stop dialog's consent answer as `consent`.
-- [ ] Vault: add `02-Areas/Meetings/*` and `!02-Areas/Meetings/README.md` to the vault `.gitignore` (manual, [verify.md](verify.md)).
-- [ ] ⚠ unsourced: whether iCloud Desktop & Documents sync is on for this Mac (the folder `~/Library/Mobile Documents/com~apple~CloudDocs/Documents` exists, which suggests it). Confirm in [verify.md](verify.md).
-- [ ] ⚠ unsourced: that Dataview reads `42m` and `1h 05m` as durations (from the cross check, not checked against Dataview's docs). AC-15 checks it in the real app.
+- [x] Vault: add `02-Areas/Meetings/*` and `!02-Areas/Meetings/README.md` to the vault `.gitignore` (manual, [verify.md](verify.md)). Done 2026-12-13 (vault `.gitignore:11`; the change is still uncommitted in the vault repo).
+- [x] ⚠ unsourced: whether iCloud Desktop & Documents sync is on for this Mac (the folder `~/Library/Mobile Documents/com~apple~CloudDocs/Documents` exists, which suggests it). Confirm in [verify.md](verify.md). Resolved: off (Ashley, 2026-12-13; verify.md).
+- [x] ⚠ unsourced: that Dataview reads `42m` and `1h 05m` as durations (from the cross check, not checked against Dataview's docs). AC-15 checks it in the real app. Resolved: Dataview 0.5.68 shows `42 minutes` (verify.md, `evidence/08-dataview-table-and-task.jpg`, 2026-12-13).

@@ -90,7 +90,7 @@ Render `summary.json` into a Markdown note with the vault's frontmatter using Ji
 - [x] Build it: `/develop render the vault note` (2026-12-13, branch `feat/render-vault-note`; 383 tests; `|` and bare-URL escaping added to AC-16 after the security review, Ashley 2026-12-13)
    - [x] Milestone 1, a note in the vault: `NoteDetails`, slug, duration, `note.md.j2` with golden file, summary checks, README, hidden `.tmp` + `os.link` write, logs, `verify.md` steps (AC-1, AC-3 to AC-9, AC-11 to AC-15)
    - [x] Milestone 2, safe on hostile text, reruns and collisions: `escape_model_text`, `-2` suffixes, same `meeting_id` reuse, SDD §8.1 updated (AC-2, AC-10, AC-16)
-- [ ] Verify it: `/check verify render the vault note`
+- [x] Verify it: `/check verify render the vault note` (2026-12-13, PASS: scratch and real vault in Obsidian, escapes and Dataview duration held; evidence in `docs/specs/0005-render-vault-note/evidence/`)
 - [ ] Test it: `/test render the vault note`
 spec [0005](../specs/0005-render-vault-note/index.md) · code in `backend/src/murmur/render.py`, `templates/`
 
