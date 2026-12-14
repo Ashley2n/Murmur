@@ -44,6 +44,37 @@ MEETING_ID_PATTERN = r"^\d{4}-\d{2}-\d{2}_\d{4}_[0-9a-f]{4}$"
 EMPTY_SLUG = "meeting"
 SLUG_MAX_CHARACTERS = 60
 NON_SLUG_CHARACTERS = re.compile(r"[^a-z0-9]+")
+PROMPT_VERSION_PATTERN = re.compile(rf"(?P<id>{MEETING_TYPE_PATTERN})@(?P<version>[1-9]\d*)")
+EMPTY_SECTION = "None."
+# AC-16 step 3: inline code (and Dataview `= / `$=), links, embeds, footnotes, tags and math.
+INLINE_MARKERS = re.compile(r"[`\[#$]")
+# AC-16 step 5: every colon followed by a colon, so `:::` also loses every `::`.
+DATAVIEW_FIELD_COLON = re.compile(r":(?=:)")
+# AC-16 step 6: quotes, callouts, lists, rules, setext headings and code fences only count at a line start.
+LINE_START_MARKER = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>[>\-+*=_~])", re.MULTILINE)
+LINE_START_NUMBERED = re.compile(r"^(?P<number>[ \t]*\d+)(?P<delimiter>[.)])", re.MULTILINE)
+# AC-16 step 7 is every `|` (no tables). Step 8 breaks bare-URL autolinks: the colon of any `scheme://`,
+# and the dot of a `www.` with no letter or digit before it.
+AUTOLINK_SCHEME = re.compile(r"(?P<scheme>[a-z][a-z0-9+.-]*):(?=//)", re.IGNORECASE)
+AUTOLINK_WWW = re.compile(r"(?<![a-z0-9])(?P<www>www)\.", re.IGNORECASE)
+README_NAME = "README.md"
+MAX_NAME_SUFFIX = 99
+WRITING_STAGE = "writing"
+# AC-3 and AC-8: a wide line so PyYAML never folds a long title onto a second line.
+YAML_LINE_WIDTH = 10_000
+
+logger = logging.getLogger("murmur.render")
+
+# One environment for the note and README templates, like summarize.PROMPT_ENVIRONMENT; the strings it
+# receives are already escaped (AC-16), so autoescape stays off.
+TEMPLATE_ENVIRONMENT = jinja2.Environment(
+    loader=jinja2.FunctionLoader(
+        lambda name: importlib.resources.files("murmur.templates").joinpath(name).read_text(encoding="utf-8")
+    ),
+    undefined=jinja2.StrictUndefined,
+    keep_trailing_newline=True,
+    autoescape=False,
+)
 
 
 class NoteDetails(BaseModel):
@@ -121,18 +152,6 @@ def transcript_duration_seconds(transcript: Transcript) -> float:
 
 # --- Pure render step: summary checks, frontmatter, body (spec 0005 build plan steps 2 and 5) ---
 
-PROMPT_VERSION_PATTERN = re.compile(rf"(?P<id>{MEETING_TYPE_PATTERN})@(?P<version>[1-9]\d*)")
-EMPTY_SECTION = "None."
-# AC-16 step 3: inline code (and Dataview `= / `$=), links, embeds, footnotes, tags and math.
-INLINE_MARKERS = re.compile(r"[`\[#$]")
-# AC-16 step 5: every colon followed by a colon, so `:::` also loses every `::`.
-DATAVIEW_FIELD_COLON = re.compile(r":(?=:)")
-# AC-16 step 6: quotes, callouts, lists, rules, setext headings and code fences only count at a line start.
-LINE_START_MARKER = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>[>\-+*=_~])", re.MULTILINE)
-LINE_START_NUMBERED = re.compile(r"^(?P<number>[ \t]*\d+)(?P<delimiter>[.)])", re.MULTILINE)
-# AC-16 step 8: the colon of any `scheme://`, and the dot of a `www.` with no letter or digit before it.
-AUTOLINK_SCHEME = re.compile(r"(?P<scheme>[a-z][a-z0-9+.-]*):(?=//)", re.IGNORECASE)
-AUTOLINK_WWW = re.compile(r"(?<![a-z0-9])(?P<www>www)\.", re.IGNORECASE)
 
 
 def render_note_markdown(summary: Summary, transcript: Transcript, details: NoteDetails) -> RenderedNote:
@@ -159,11 +178,9 @@ def render_note_markdown(summary: Summary, transcript: Transcript, details: Note
         "model": summary.model,
         "prompt_version": summary.prompt_version,
     }
-    markdown = load_template("note.md.j2").render(
+    markdown = TEMPLATE_ENVIRONMENT.get_template("note.md.j2").render(
         # AC-3: frontmatter values are not escaped; YAML quoting covers them.
-        frontmatter=yaml.safe_dump(
-            frontmatter, sort_keys=False, allow_unicode=True, default_flow_style=None, width=10_000
-        ),
+        frontmatter=dump_frontmatter(frontmatter),
         confidential=details.confidential,
         sections=[
             {"heading": section.heading, "body": render_section_body(section, content[section.key])}
@@ -269,14 +286,11 @@ def escape_model_text(text: str) -> str:
     text = text.replace("|", "\\|")
     text = AUTOLINK_SCHEME.sub(r"\g<scheme>\\:", text)
     return AUTOLINK_WWW.sub(r"\g<www>\\.", text)
+
+
 # --- Writing the note into the vault (spec 0005 AC-8, AC-9, AC-12, AC-14) ---
 
 
-README_NAME = "README.md"
-MAX_NAME_SUFFIX = 99
-WRITING_STAGE = "writing"
-
-logger = logging.getLogger("murmur.render")
 
 
 def render_note(
@@ -320,7 +334,7 @@ def write_note(
         if created is not None:
             logger.info("meetings_readme_created", extra=log_fields(details.meeting_id))
     stem = f"{details.meeting_date:%Y-%m-%d}-{slugify_title(note.title)}"
-    final_path = link_new_file(tmp_path, note_names(folder, stem), note.markdown, details.meeting_id)
+    final_path = link_new_file(tmp_path, candidate_note_paths(folder, stem), note.markdown, details.meeting_id)
     if final_path is None:
         raise RenderFailed("name_collision", f"the name and suffixes -2 to -{MAX_NAME_SUFFIX} are all taken")
     logger.info("note_written", extra=log_fields(details.meeting_id))
@@ -337,17 +351,18 @@ def existing_note(folder: Path, details: NoteDetails) -> Path | None:
     return None
 
 
-def frontmatter_meeting_id(path: Path) -> object:
+def frontmatter_meeting_id(path: Path) -> str | None:
     """AC-10: the file's frontmatter `meeting_id`, or None for any file that is not one of ours."""
     try:
         match = FRONTMATTER_PATTERN.match(path.read_text(encoding="utf-8"))
         frontmatter = yaml.safe_load(match.group(1)) if match else None
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
-    return frontmatter.get("meeting_id") if isinstance(frontmatter, dict) else None
+    meeting_id = frontmatter.get("meeting_id") if isinstance(frontmatter, dict) else None
+    return meeting_id if isinstance(meeting_id, str) else None
 
 
-def note_names(folder: Path, stem: str) -> Iterator[Path]:
+def candidate_note_paths(folder: Path, stem: str) -> Iterator[Path]:
     """AC-2: `<stem>.md`, then `<stem>-2.md` up to `<stem>-99.md`; `-1` is never used."""
     yield folder / f"{stem}.md"
     for suffix in range(2, MAX_NAME_SUFFIX + 1):
@@ -366,18 +381,35 @@ def meetings_folder_inside_vault(paths: PathsConfig) -> Path:
 
 def render_meetings_readme(paths: PathsConfig, created: date) -> str:
     """AC-8: the meetings folder README, frontmatter by PyYAML so any subdir name stays valid YAML."""
-    frontmatter = yaml.safe_dump(
-        {"type": "folder-readme", "folder": paths.vault_meetings_subdir, "created": created},
+    frontmatter = dump_frontmatter(
+        {"type": "folder-readme", "folder": paths.vault_meetings_subdir, "created": created}
+    )
+    return TEMPLATE_ENVIRONMENT.get_template("meetings_readme.md.j2").render(frontmatter=frontmatter)
+
+
+class FrontmatterDumper(yaml.SafeDumper):
+    """Block style for the frontmatter itself, flow style (`[a, b]`) for every list in it."""
+
+
+FrontmatterDumper.add_representer(
+    list, lambda dumper, data: dumper.represent_sequence("tag:yaml.org,2002:seq", data, flow_style=True)
+)
+
+
+def dump_frontmatter(fields: dict[str, Any]) -> str:
+    """AC-3 and AC-8: one YAML style for every frontmatter Murmur writes, keys in the given order.
+
+    `default_flow_style=None` alone would write a mapping of only scalars, like the README's, as one `{...}` line.
+    Test: test_ac8_missing_meetings_folder_and_readme_are_created_from_the_template
+    """
+    return yaml.dump(
+        fields,
+        Dumper=FrontmatterDumper,
         sort_keys=False,
         allow_unicode=True,
+        default_flow_style=False,
+        width=YAML_LINE_WIDTH,
     )
-    return load_template("meetings_readme.md.j2").render(frontmatter=frontmatter)
-
-
-def load_template(name: str) -> jinja2.Template:
-    source = importlib.resources.files("murmur.templates").joinpath(name).read_text(encoding="utf-8")
-    environment = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=False)
-    return environment.from_string(source)
 
 
 def link_new_file(tmp_path: Path, candidates: Iterable[Path], text: str, meeting_id: str) -> Path | None:
