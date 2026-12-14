@@ -20,7 +20,7 @@ _This file is the ticket list ([ADR-017](../adr.md#adr-017-planning-docs-and-tic
 | 4 | Summarize with OpenRouter (M1.3) | Slice 1: M1 | done |
 | 5 | Render the vault note (M1.4) | Slice 1: M1 | planned |
 | 6 | `murmur process` end to end (M1.5) | Slice 1: M1 | planned |
-| 7 | Meeting folders and jobs (M1.6) | Slice 1: M1 | planned |
+| 7 | Meeting folders and jobs (M1.6) | Slice 1: M1 | in-progress |
 | 8 | Inbox watcher (M1.7) | Slice 1: M1 | in-progress |
 | 9 | Background service (M1.8) | Slice 1: M1 | planned |
 | 10 | Local API | Slice 2: M2 | planned |
@@ -93,10 +93,19 @@ Render `summary.json` into a Markdown note with the vault's frontmatter using Ji
 **Done when:** FR-ING-07 passes, and a real recording produces a note in `02-Areas/Meetings/`.
 - [ ] Build it: `/develop murmur process end to end`
 
-### 7. Meeting folders and jobs (M1.6)
+### 7. Meeting folders and jobs (M1.6) · in-progress
 Each input gets `meetings/<meeting_id>/` with `meeting.json`; a FIFO job runs the stages, resumes after a crash and never loses a meeting. Design in SDD §4.3, §9.
-**Done when:** FR-ING-04, FR-ING-05, FR-ING-06, FR-JOB-01 to FR-JOB-05 and NFR-08 (JSON lines logs, no transcript text) pass.
+**Done when:** FR-ING-04, FR-ING-05, FR-ING-06, FR-JOB-01 to FR-JOB-05 and NFR-08 (JSON lines logs, no transcript text) pass. FR-JOB-05's click to open waits for M2.
+- [x] Design it (spec): `/architect meeting folders and jobs` (2026-12-13; duplicates move to `duplicates/`, confidential if inbox or sidecar says so, `waiting_provider` until feature 14, build after features 5 and 6)
 - [ ] Build it: `/develop meeting folders and jobs`
+   - [ ] `log_setup.py`: JSON lines handler with the key allowlist, daily rotation (AC-15, AC-18)
+   - [ ] `meeting.py`: models, confidential rule, crash safe ingest, dedupe, index and recovery (AC-1 to AC-7, AC-18)
+   - [ ] `jobs.py`: state machine, stage skip, attempts, failures, `waiting_provider`, notifications (AC-4, AC-8 to AC-12, AC-14)
+   - [ ] `JobRunner` worker and resume, real stages, `murmur process` on the shared ingest; SDD §2, §4.2, §4.3, §9 updated (AC-13, AC-16, AC-17)
+   - [ ] At the Mac: Drive modified time, a drop end to end, a `kill -9` resume (AC-19)
+- [ ] Verify it: `/check verify meeting folders and jobs`
+- [ ] Test it: `/test meeting folders and jobs`
+spec [0004](../specs/0004-meeting-folders-jobs/index.md) · code in `backend/src/murmur/meeting.py`, `jobs.py`, `log_setup.py`
 
 ### 8. Inbox watcher (M1.7) · in-progress
 Pick up files from the local and synced inboxes once their size is stable.
