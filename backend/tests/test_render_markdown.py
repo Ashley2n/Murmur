@@ -1,9 +1,8 @@
 """The pure render step: summary checks, frontmatter, body and escaping (spec 0005 T2)."""
 
-from datetime import UTC, date, datetime
-from pathlib import Path
-
 import re
+from datetime import date
+from pathlib import Path
 
 import pytest
 import yaml
@@ -11,64 +10,8 @@ from pydantic import ValidationError
 
 from murmur import render as render_module
 from murmur.render import NoteDetails, RenderFailed, escape_model_text, render_note_markdown
-from murmur.summarize import FRONTMATTER_PATTERN, Summary
-from murmur.transcribe import Segment, Transcript
-
-FIXTURES = Path(__file__).parent / "fixtures"
-
-
-def general_content(**overrides):
-    content = {
-        "title": "Acme Q4 Scope Review",
-        "summary": "We agreed the Q4 scope and moved the launch to November.",
-        "key_points": ["Scope cut to three features"],
-        "decisions": [],
-        "my_actions": [{"task": "Send revised scope", "due": "Thursday"}],
-        "their_actions": [],
-        "open_questions": [],
-        "people_mentioned": ["Dana"],
-    }
-    return content | overrides
-
-
-def make_summary(content=None, **overrides) -> Summary:
-    fields = {
-        "content": general_content() if content is None else content,
-        "provider": "openrouter",
-        "model": "openrouter/free",
-        "prompt_version": "general@1",
-        "input_tokens": 1200,
-        "output_tokens": 300,
-        "cost_usd": 0.0,
-        "created_at": datetime(2026, 10, 12, 15, 30, tzinfo=UTC),
-    }
-    return Summary(**(fields | overrides))
-
-
-def make_transcript() -> Transcript:
-    return Transcript(
-        transcription_model="mlx-community/whisper-large-v3-turbo",
-        language="en",
-        speaker_labels=False,
-        segments=[
-            Segment(start=0.0, end=2534.9, text="secret words", speaker=None),
-            Segment(start=10.0, end=20.0, text="more secret words", speaker=None),
-        ],
-    )
-
-
-def make_details(**overrides) -> NoteDetails:
-    fields = {
-        "meeting_id": "2026-10-12_1430_a1b2",
-        "meeting_date": date(2026, 10, 12),
-        "meeting_type": "general",
-        "client": "Acme",
-        "confidential": False,
-        "consent": None,
-        "meeting_folder": Path("/tmp/vault-test/meetings/2026-10-12_1430_a1b2"),
-    }
-    return NoteDetails(**(fields | overrides))
-
+from murmur.summarize import FRONTMATTER_PATTERN
+from render_helpers import FIXTURES, general_content, make_details, make_summary, make_transcript
 
 def render(content=None, summary_overrides=None, **detail_overrides):
     summary = make_summary(content, **(summary_overrides or {}))

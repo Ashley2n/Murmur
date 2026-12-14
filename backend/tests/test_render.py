@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from murmur.providers.base import DETAIL_MAX_CHARACTERS
 from murmur.render import NoteDetails, RenderedNote, RenderFailed, format_duration, slugify_title, transcript_duration_seconds
-from murmur.transcribe import Segment, Transcript
+from render_helpers import details_fields, make_transcript
 
 
 @pytest.mark.parametrize(
@@ -59,15 +59,6 @@ def test_ac13_duration_is_whole_minutes_with_hours_from_one_hour(seconds, text):
     assert format_duration(seconds) == text
 
 
-def make_transcript(*spans: tuple[float, float]) -> Transcript:
-    return Transcript(
-        transcription_model="mlx-community/whisper-large-v3-turbo",
-        language="en",
-        speaker_labels=False,
-        segments=[Segment(start=start, end=end, text="words", speaker=None) for start, end in spans],
-    )
-
-
 def test_ac13_duration_uses_the_largest_end_not_the_last_segment():
     # Sorted by start, but the first segment ends last.
     transcript = make_transcript((0.0, 2534.9), (10.0, 20.0))
@@ -86,19 +77,6 @@ def test_rendered_note_is_immutable():
     note = RenderedNote(title="Acme Q4 Scope Review", markdown="---\n")
     with pytest.raises(dataclasses.FrozenInstanceError):
         note.title = "Other"  # type: ignore[misc]
-
-
-def details_fields(**overrides):
-    fields = {
-        "meeting_id": "2026-10-12_1430_a1b2",
-        "meeting_date": date(2026, 10, 12),
-        "meeting_type": "general",
-        "client": "Acme",
-        "confidential": False,
-        "consent": None,
-        "meeting_folder": Path("/tmp/vault-test/meetings/2026-10-12_1430_a1b2"),
-    }
-    return fields | overrides
 
 
 def test_note_details_accepts_a_valid_meeting():

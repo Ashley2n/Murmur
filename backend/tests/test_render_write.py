@@ -1,45 +1,20 @@
 import logging
 import os
-from datetime import date
 from pathlib import Path
 
 import pytest
 
 from murmur.config import PathsConfig
 from murmur.render import NoteDetails, RenderedNote, RenderFailed, write_note
+from render_helpers import MEETING_ID, fixed_today, make_details, render_records
 
-MEETING_ID = "2026-10-12_1430_a1b2"
 TITLE = "Acme Q4 Scope Review"
 NOTE_TEXT = "---\nmeeting_id: 2026-10-12_1430_a1b2\n---\n\n# Acme Q4 Scope Review\n\nBody with ünïcode.\n"
 
 
-def fixed_today() -> date:
-    return date(2026, 10, 13)
-
-
-@pytest.fixture
-def vault(tmp_path) -> Path:
-    vault = tmp_path / "vault"
-    vault.mkdir()
-    return vault
-
-
-@pytest.fixture
-def paths(vault) -> PathsConfig:
-    return PathsConfig(vault=vault, vault_meetings_subdir="02-Areas/Meetings")
-
-
 @pytest.fixture
 def details(tmp_path) -> NoteDetails:
-    return NoteDetails(
-        meeting_id=MEETING_ID,
-        meeting_date=date(2026, 10, 12),
-        meeting_type="general",
-        client="Acme",
-        confidential=False,
-        consent=None,
-        meeting_folder=tmp_path / "data" / "meetings" / MEETING_ID,
-    )
+    return make_details(meeting_folder=tmp_path / "data" / "meetings" / MEETING_ID)
 
 
 @pytest.fixture
@@ -155,10 +130,6 @@ def test_ac9_leftover_tmp_from_an_earlier_crash_is_overwritten(note, details, pa
 
     assert path.read_text(encoding="utf-8") == NOTE_TEXT
     assert hidden_and_note_files(vault) == ["2026-10-12-acme-q4-scope-review.md"]
-
-
-def render_records(caplog, event: str) -> list[logging.LogRecord]:
-    return [record for record in caplog.records if record.name == "murmur.render" and record.getMessage() == event]
 
 
 def test_ac9_tmp_that_cannot_be_removed_after_the_link_still_returns_the_note(note, details, paths, vault, monkeypatch, caplog):

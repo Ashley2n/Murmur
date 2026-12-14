@@ -2,35 +2,16 @@
 
 import logging
 import os
-from datetime import date
 from pathlib import Path
 
 import pytest
 
-from murmur.config import PathsConfig
 from murmur.render import RenderFailed, render_note
-from test_render_markdown import FIXTURES, make_details, make_summary, make_transcript
+from render_helpers import FIXTURES, MEETING_ID, fixed_today, make_details, make_summary, make_transcript, render_records
 
-MEETING_ID = "2026-10-12_1430_a1b2"
 OTHER_MEETING_ID = "2026-10-12_1500_c0de"
 NOTE_NAME = "2026-10-12-acme-q4-scope-review.md"
 TMP_NAME = f".{MEETING_ID}.md.tmp"
-
-
-def fixed_today() -> date:
-    return date(2026, 10, 13)
-
-
-@pytest.fixture
-def vault(tmp_path) -> Path:
-    vault = tmp_path / "vault"
-    vault.mkdir()
-    return vault
-
-
-@pytest.fixture
-def paths(vault) -> PathsConfig:
-    return PathsConfig(vault=vault, vault_meetings_subdir="02-Areas/Meetings")
 
 
 @pytest.fixture
@@ -69,10 +50,6 @@ def test_ac11_bad_summary_raises_before_anything_is_written_to_the_vault(paths, 
 
     assert raised.value.reason == reason
     assert list(vault.iterdir()) == []
-
-
-def render_records(caplog, event: str) -> list[logging.LogRecord]:
-    return [record for record in caplog.records if record.name == "murmur.render" and record.getMessage() == event]
 
 
 def assert_no_title_or_file_name_logged(caplog):
