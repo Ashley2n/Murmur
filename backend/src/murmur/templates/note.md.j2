@@ -1,0 +1,12 @@
+---
+{{ frontmatter }}---
+{% if confidential %}
+> [!warning] Confidential
+{% endif %}{% for section in sections %}
+## {{ section.heading }}
+
+{{ section.body }}
+{% endfor %}
+---
+
+Transcript: [transcript.md]({{ transcript_uri }})

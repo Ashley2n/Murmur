@@ -276,11 +276,11 @@ Strip code fences and anything outside the outermost `{…}`, then `json.loads`,
 ## 8. Output
 
 ### 8.1 Vault note
-- Path: `<vault>/02-Areas/Meetings/YYYY-MM-DD-<slug>.md` (kebab-case slug from the title, ≤ 60 chars, collision suffix `-2`).
+- Path: `<vault>/02-Areas/Meetings/YYYY-MM-DD-<slug>.md` (kebab-case ASCII slug from the title, ≤ 60 chars, `meeting` if empty; collision suffixes `-2` … `-99`, then the stage fails with `name_collision`). Spec 0005 AC-1, AC-2.
 - Template (`templates/note.md.j2`) renders:
 ```markdown
 ---
-title: "Acme Q4 Scope Review"
+title: Acme Q4 Scope Review
 type: meeting
 status: done
 tags: [meeting, meeting/client-call]
@@ -293,22 +293,38 @@ meeting_type: client-call
 duration: 42m
 client: Acme
 confidential: false
-consent: true
+consent: null
 provider: openrouter
 model: <openrouter-model-id>
 prompt_version: client-call@1
 ---
 
 ## Summary
+
 …
+
+## Decisions
+
+None.
+
 ## My action items
-- [ ] Send revised scope (due: Thu)
+
+- [ ] Send revised scope (due: Thu) #meeting
+
 …
+
 ---
+
 Transcript: [transcript.md](file:///Users/aa/Murmur-Data/meetings/2026-10-12_1430_a1b2/transcript.md)
 ```
+- Frontmatter is written by `yaml.safe_dump` (not the template), so strings are quoted only when YAML needs it and `tags` stays in flow style (`[meeting, meeting/<type>]`). `consent` is `null` on every M1 note (nobody was asked); M2 passes the stop dialog's answer. Spec 0005 AC-3.
+- One `## <heading>` per section of the prompt template, in its order; a section with nothing in it renders `None.` Spec 0005 AC-4.
+- "My action items" render as `- [ ] <task> (due: <due>) #meeting` (no `(due: …)` when there is none), so a task query finds them. Spec 0005 AC-5.
+- Every model string in the body is escaped (`escape_model_text`): backslash first, `&` and `<` as entities, a `\` before backticks, `[`, `#`, `$`, `%%`, `::` and Markdown block markers at a line start, then before every `|` (no tables) and before the `:` of `scheme://` and the `.` of a word-start `www.` (no bare-URL autolinks). Meeting text can never become a tag, link, embed, HTML, callout, table or Dataview code. Frontmatter values are not escaped (YAML quoting covers them). Spec 0005 AC-16.
+- There is always an empty line before the `---` above the transcript link (a `---` right under text would make that text a heading). Spec 0005 AC-6.
 - If `confidential: true`, add a `> [!warning] Confidential` callout at the top.
-- Writes are atomic: write `.tmp` in the same folder, then rename.
+- If `README.md` is missing from the meetings folder, it is created first: frontmatter `type: folder-readme`, `folder: <vault_meetings_subdir>`, `created: <today>`, then `## Purpose` ("Meeting notes written by Murmur, one per recording.") and `## Context` ("Files are named YYYY-MM-DD-<title>.md. Murmur never overwrites a note, so edit them freely. Transcripts stay in the meeting folder under Murmur's data folder."). Spec 0005 AC-8.
+- Writes never overwrite: the note goes to a hidden `.<meeting_id>.md.tmp` in the same folder, then `os.link` gives it its final name (a name that already exists raises `FileExistsError` and the next suffix is tried; `rename` would replace it), then the `.tmp` is deleted. A note with the same `meeting_id` on the same date is reused instead of written again. Spec 0005 AC-2, AC-9, AC-10.
 
 ### 8.2 Google Drive (M4)
 When `client` is set: `pypandoc.convert_text(note_body, "docx")` → `<Drive>/Clients/<Client>/Meeting-Notes/YYYY-MM-DD-<slug>.docx`. Frontmatter is converted to a small header table (date, type, duration, confidential). Drive for Desktop uploads it.

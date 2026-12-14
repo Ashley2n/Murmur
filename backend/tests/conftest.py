@@ -3,6 +3,9 @@ import socket
 import keyring
 import keyring.backend
 import pytest
+from render_helpers import MEETINGS_SUBDIR
+
+from murmur.config import PathsConfig
 
 # Tests carrying one of these markers talk to the real world on purpose (opt in, R9).
 REAL_MARKERS = ("real_model", "real_network")
@@ -48,3 +51,17 @@ def block_keychain(request):
     keyring.set_keyring(RefuseKeychain())
     yield
     keyring.set_keyring(previous)
+
+
+@pytest.fixture
+def vault(tmp_path):
+    """Spec 0005: an empty vault folder in a temp dir."""
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    return vault
+
+
+@pytest.fixture
+def paths(vault):
+    """Spec 0005: paths with the vault above and the default meetings subdir."""
+    return PathsConfig(vault=vault, vault_meetings_subdir=MEETINGS_SUBDIR)

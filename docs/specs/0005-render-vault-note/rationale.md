@@ -78,6 +78,7 @@ The write uses a hidden `.tmp` file plus `os.link` rather than the existing `ato
 | Summary checks | translate errors to `RenderFailed`, render from `model_dump()` · use raw `content` | One trimmed title for file name and note; clear job failure reasons | More reasons to map in spec 0004 | Cross check (Sonnet); `summarize.describe_validation_errors` |
 | Meetings folder location | must resolve inside the vault · trust config | A typo in `vault_meetings_subdir` can't write outside the vault | One more failure reason | Cross check (Sonnet); `PathsConfig` has no such check |
 | Logging | ids and stage only · include file name | NFR-08; the file name holds model text | Harder to find a note from a log line (use `meeting.json`) | Recommended by Claude; NFR-08, spec 0004 AC-15 |
+| Escape `\|` and bare-URL autolinks in model text (AC-16 steps 7 and 8) | leave them (tables and clickable links possible) · escape only `https?://` · escape every `\|`, the colon of any `scheme://` and the dot of a word-start `www.` | Model text comes from what anyone in the meeting said; a clickable link (including an `obsidian://` URI) or a table is structure the speaker controls. Escaping any scheme costs nothing and the escapes render as the original characters | A URL in the summary is no longer clickable; email autolinks are not covered; that Obsidian renders `https\://` and `www\.` as plain text is ⚠ unsourced until AC-15 checks it | Ashley, 2026-12-13, after the automated security review on the feature branch |
 
 ## References
 
