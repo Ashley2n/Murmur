@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "skills": {
+    "openrouter-models": {
+      "source": "OpenRouterTeam/skills",
+      "commit": "a110aad6072364da5e8017efc7a7873262164b11",
+      "sourceType": "github",
+      "skillPath": "skills/openrouter-models/SKILL.md",
+      "computedHash": "0d6c3c19a3f07bcd568701fed22fb97babc2d0387b42aeaa7900ddd6b0f1a4a0"
+    },
+    "pydantic": {
+      "source": "pydantic/skills",
+      "commit": "98f591c0886eb11df0bdd57804419e11439efc93",
+      "sourceType": "github",
+      "skillPath": "skills/pydantic/SKILL.md",
+      "computedHash": "434540e43897b5ad8db567d7a77bd71ec0522e10134aaa23941050ca7ff7e1e7"
+    },
+    "pytest-coverage": {
+      "source": "github/awesome-copilot",
+      "commit": "f10fdb8b2660ce85c98f220b2f1ca24653768a5c",
+      "sourceType": "github",
+      "skillPath": "skills/pytest-coverage/SKILL.md",
+      "computedHash": "5ebf8e7f62e91d2d6a41517055be778fc7bf962dd710a556a9b6c1216b511b07"
+    }
+  }
+}

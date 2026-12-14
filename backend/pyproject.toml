@@ -1,0 +1,38 @@
+[project]
+name = "murmur"
+version = "0.1.0"
+description = "Meeting recorder backend: audio → transcript → AI notes in Obsidian"
+readme = "README.md"
+authors = [
+    { name = "Ashley2n", email = "a.windbreacker@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28.1",
+    "jinja2>=3.1.6",
+    "keyring>=25.7.0",
+    "mlx-whisper>=0.4.3",
+    "numpy>=2.5.5",
+    "pydantic>=2.14.1",
+    "pyyaml>=6.0.4",
+]
+
+[project.scripts]
+murmur = "murmur.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
+
+[tool.pytest.ini_options]
+# R9, spec 0002 AC-13: the default run never loads a Whisper model or calls a cloud model; real tests are opt in.
+addopts = "--strict-markers -m 'not real_model and not real_network'"
+markers = [
+    "real_model: loads the real Whisper model (slow, first run downloads it); run with `uv run pytest -m real_model`",
+    "real_network: calls the real OpenRouter API with the Keychain key (costs a fraction of a cent); run with `uv run pytest -m real_network`",
+]
