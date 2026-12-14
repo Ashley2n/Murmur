@@ -1,16 +1,28 @@
 """Turn a validated summary into a Markdown note in the Obsidian vault (spec 0005)."""
 
+import importlib.resources
 import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+import jinja2
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from murmur.providers.base import DETAIL_MAX_CHARACTERS
-from murmur.summarize import MEETING_TYPE_PATTERN
+from murmur.summarize import (
+    MEETING_TYPE_PATTERN,
+    PromptTemplate,
+    SummarizationFailed,
+    Summary,
+    TemplateSection,
+    build_content_model,
+    describe_validation_errors,
+    load_prompt_template,
+)
 from murmur.transcribe import Transcript
 
 RenderFailureReason = Literal[
@@ -100,3 +112,157 @@ def format_duration(seconds: float) -> str:
 def transcript_duration_seconds(transcript: Transcript) -> float:
     """AC-13: the largest segment end, since segments are sorted by start and not by end."""
     return max(0.0, max(segment.end for segment in transcript.segments))
+
+
+# --- Pure render step: summary checks, frontmatter, body (spec 0005 build plan steps 2 and 5) ---
+
+PROMPT_VERSION_PATTERN = re.compile(rf"(?P<id>{MEETING_TYPE_PATTERN})@(?P<version>[1-9]\d*)")
+EMPTY_SECTION = "None."
+# AC-16 step 3: inline code (and Dataview `= / `$=), links, embeds, footnotes, tags and math.
+INLINE_MARKERS = re.compile(r"[`\[#$]")
+# AC-16 step 5: every colon followed by a colon, so `:::` also loses every `::`.
+DATAVIEW_FIELD_COLON = re.compile(r":(?=:)")
+# AC-16 step 6: quotes, callouts, lists, rules, setext headings and code fences only count at a line start.
+LINE_START_MARKER = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>[>\-+*=_~])", re.MULTILINE)
+LINE_START_NUMBERED = re.compile(r"^(?P<number>[ \t]*\d+)(?P<delimiter>[.)])", re.MULTILINE)
+# Templates are packaged files, not user input; the strings they receive are already escaped (AC-16),
+# so Jinja's HTML autoescape stays off. StrictUndefined: a typo fails loudly (R5).
+NOTE_ENVIRONMENT = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=False)
+
+
+def render_note_markdown(summary: Summary, transcript: Transcript, details: NoteDetails) -> RenderedNote:
+    """The whole note text, after every summary check of AC-11; touches no file outside the package."""
+    template = checked_prompt_template(summary, details)
+    content = validated_content(summary, template)
+    title = content["title"]
+    frontmatter = {
+        "title": title,
+        "type": "meeting",
+        "status": "done",
+        "tags": ["meeting", f"meeting/{details.meeting_type}"],
+        "aliases": [],
+        "created": details.meeting_date,
+        "source": "murmur",
+        "related": [],
+        "meeting_id": details.meeting_id,
+        "meeting_type": details.meeting_type,
+        "duration": format_duration(transcript_duration_seconds(transcript)),
+        "client": details.client,
+        "confidential": details.confidential,
+        "consent": details.consent,
+        "provider": summary.provider,
+        "model": summary.model,
+        "prompt_version": summary.prompt_version,
+    }
+    markdown = load_note_template().render(
+        # AC-3: frontmatter values are not escaped; YAML quoting covers them.
+        frontmatter=yaml.safe_dump(
+            frontmatter, sort_keys=False, allow_unicode=True, default_flow_style=None, width=10_000
+        ),
+        confidential=details.confidential,
+        sections=[
+            {"heading": section.heading, "body": render_section_body(section, content[section.key])}
+            for section in template.sections
+        ],
+        transcript_uri=(details.meeting_folder / "transcript.md").as_uri(),
+    )
+    return RenderedNote(title=title, markdown=markdown)
+
+
+def checked_prompt_template(summary: Summary, details: NoteDetails) -> PromptTemplate:
+    """AC-11 steps 1 to 4, in order; the prompt file is only read once the summary names this type."""
+    match = PROMPT_VERSION_PATTERN.fullmatch(summary.prompt_version)
+    if match is None or match["id"] != details.meeting_type:
+        raise RenderFailed(
+            "prompt_version_mismatch",
+            f"summary is {summary.prompt_version}, meeting type is {details.meeting_type}; run summarize again",
+        )
+    try:
+        template = load_prompt_template(details.meeting_type)
+    except SummarizationFailed as error:
+        raise RenderFailed("unknown_meeting_type", error.detail) from error
+    except ValueError as error:
+        # pydantic's ValidationError is a ValueError; the class name says which without echoing the file.
+        raise RenderFailed("invalid_prompt_template", type(error).__name__) from error
+    if template.prompt_version != summary.prompt_version:
+        raise RenderFailed(
+            "prompt_version_mismatch",
+            f"summary is {summary.prompt_version}, current prompt is {template.prompt_version}; run summarize again",
+        )
+    return template
+
+
+def validated_content(summary: Summary, template: PromptTemplate) -> dict[str, Any]:
+    """AC-11 step 5: render from the validated model's dump, so the title is trimmed like the file name."""
+    content_model = build_content_model(template)
+    try:
+        return content_model.model_validate(summary.content).model_dump()
+    except ValidationError as error:
+        raise RenderFailed("invalid_summary", describe_validation_errors(error, content_model)) from None
+
+
+def load_note_template() -> jinja2.Template:
+    text = importlib.resources.files("murmur.templates").joinpath("note.md.j2").read_text(encoding="utf-8")
+    return NOTE_ENVIRONMENT.from_string(text)
+
+
+def render_section_body(section: TemplateSection, value: Any) -> str:
+    """AC-4 and AC-5: one section's body, every model string escaped (AC-16); `None.` when nothing is left."""
+    if section.kind == "text":
+        lines = text_lines(value)
+    elif section.kind == "bullets":
+        lines = [f"- {escape_model_text(item)}" for item in map(collapse_whitespace, value) if item]
+    else:
+        lines = [task_line(task["task"], task["due"]) for task in value if collapse_whitespace(task["task"])]
+    return "\n".join(lines) if lines else EMPTY_SECTION
+
+
+def text_lines(value: str) -> list[str]:
+    """AC-4: split on newlines only, trim each line, one empty line at most between paragraphs."""
+    lines: list[str] = []
+    for line in normalize_model_text(value).split("\n"):
+        line = line.strip()
+        if line or (lines and lines[-1]):
+            lines.append(escape_model_text(line) if line else "")
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def task_line(task: str, due: str | None) -> str:
+    """AC-5: `- [ ] <task> (due: <due>) #meeting`, the due part left out when it is null or blank."""
+    task_text = escape_model_text(collapse_whitespace(task))
+    due_text = collapse_whitespace(due) if due is not None else ""
+    if due_text:
+        return f"- [ ] {task_text} (due: {escape_model_text(due_text)}) #meeting"
+    return f"- [ ] {task_text} #meeting"
+
+
+def normalize_model_text(text: str) -> str:
+    """AC-4: CRLF and CR become LF; control characters other than newline and tab are removed."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(
+        character
+        for character in text
+        if character in "\n\t"
+        or (unicodedata.category(character) != "Cc" and character not in "\u2028\u2029")
+    )
+
+
+def collapse_whitespace(text: str) -> str:
+    """AC-4: bullets and task fields are one line: every whitespace run becomes one space, then trimmed."""
+    return " ".join(normalize_model_text(text).split())
+
+
+def escape_model_text(text: str) -> str:
+    """AC-16: model text stays plain text in Obsidian: no Markdown structure, tag, link, embed, HTML or Dataview code.
+
+    The order matters: backslashes are doubled first, so one from the model can never cancel a later escape.
+    """
+    text = text.replace("\\", "\\\\")
+    text = text.replace("&", "&amp;").replace("<", "&lt;")
+    text = INLINE_MARKERS.sub(r"\\\g<0>", text)
+    text = text.replace("%%", "\\%\\%")
+    text = DATAVIEW_FIELD_COLON.sub(":\\\\", text)
+    text = LINE_START_MARKER.sub(r"\g<indent>\\\g<marker>", text)
+    return LINE_START_NUMBERED.sub(r"\g<number>\\\g<delimiter>", text)
