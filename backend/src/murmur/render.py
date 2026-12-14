@@ -1,8 +1,11 @@
 """Turn a validated summary into a Markdown note in the Obsidian vault (spec 0005)."""
 
 import importlib.resources
+import logging
+import os
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -12,6 +15,7 @@ import jinja2
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from murmur.config import PathsConfig
 from murmur.providers.base import DETAIL_MAX_CHARACTERS
 from murmur.summarize import (
     MEETING_TYPE_PATTERN,
@@ -125,9 +129,6 @@ DATAVIEW_FIELD_COLON = re.compile(r":(?=:)")
 # AC-16 step 6: quotes, callouts, lists, rules, setext headings and code fences only count at a line start.
 LINE_START_MARKER = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>[>\-+*=_~])", re.MULTILINE)
 LINE_START_NUMBERED = re.compile(r"^(?P<number>[ \t]*\d+)(?P<delimiter>[.)])", re.MULTILINE)
-# Templates are packaged files, not user input; the strings they receive are already escaped (AC-16),
-# so Jinja's HTML autoescape stays off. StrictUndefined: a typo fails loudly (R5).
-NOTE_ENVIRONMENT = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=False)
 
 
 def render_note_markdown(summary: Summary, transcript: Transcript, details: NoteDetails) -> RenderedNote:
@@ -154,7 +155,7 @@ def render_note_markdown(summary: Summary, transcript: Transcript, details: Note
         "model": summary.model,
         "prompt_version": summary.prompt_version,
     }
-    markdown = load_note_template().render(
+    markdown = load_template("note.md.j2").render(
         # AC-3: frontmatter values are not escaped; YAML quoting covers them.
         frontmatter=yaml.safe_dump(
             frontmatter, sort_keys=False, allow_unicode=True, default_flow_style=None, width=10_000
@@ -199,11 +200,6 @@ def validated_content(summary: Summary, template: PromptTemplate) -> dict[str, A
         return content_model.model_validate(summary.content).model_dump()
     except ValidationError as error:
         raise RenderFailed("invalid_summary", describe_validation_errors(error, content_model)) from None
-
-
-def load_note_template() -> jinja2.Template:
-    text = importlib.resources.files("murmur.templates").joinpath("note.md.j2").read_text(encoding="utf-8")
-    return NOTE_ENVIRONMENT.from_string(text)
 
 
 def render_section_body(section: TemplateSection, value: Any) -> str:
@@ -266,3 +262,83 @@ def escape_model_text(text: str) -> str:
     text = DATAVIEW_FIELD_COLON.sub(":\\\\", text)
     text = LINE_START_MARKER.sub(r"\g<indent>\\\g<marker>", text)
     return LINE_START_NUMBERED.sub(r"\g<number>\\\g<delimiter>", text)
+# --- Writing the note into the vault (spec 0005 AC-8, AC-9, AC-12, AC-14) ---
+
+
+README_NAME = "README.md"
+WRITING_STAGE = "writing"
+
+logger = logging.getLogger("murmur.render")
+
+
+def write_note(
+    note: RenderedNote,
+    details: NoteDetails,
+    paths: PathsConfig,
+    today: Callable[[], date] = date.today,
+) -> Path:
+    """Write the note into the vault's meetings folder and return its path (AC-9)."""
+    folder = meetings_folder_inside_vault(paths)
+    folder.mkdir(parents=True, exist_ok=True)
+    readme_path = folder / README_NAME
+    if not readme_path.exists():
+        try:
+            link_new_file(
+                folder / f".{README_NAME}.tmp", readme_path, render_meetings_readme(paths, today()), details.meeting_id
+            )
+        except FileExistsError:
+            pass  # AC-8: someone made it between the check and the link; theirs stays.
+        else:
+            logger.info("meetings_readme_created", extra=log_fields(details.meeting_id))
+    final_path = folder / f"{details.meeting_date:%Y-%m-%d}-{slugify_title(note.title)}.md"
+    link_new_file(folder / f".{details.meeting_id}.md.tmp", final_path, note.markdown, details.meeting_id)
+    logger.info("note_written", extra=log_fields(details.meeting_id))
+    return final_path
+
+
+def meetings_folder_inside_vault(paths: PathsConfig) -> Path:
+    """AC-12: the vault must exist, and the meetings folder must resolve strictly inside it."""
+    if not paths.vault.is_dir():
+        raise RenderFailed("vault_missing", str(paths.vault))
+    folder = paths.vault / paths.vault_meetings_subdir
+    if paths.vault.resolve() not in folder.resolve().parents:
+        raise RenderFailed("meetings_outside_vault", paths.vault_meetings_subdir)
+    return folder
+
+
+def render_meetings_readme(paths: PathsConfig, created: date) -> str:
+    """AC-8: the meetings folder README, frontmatter by PyYAML so any subdir name stays valid YAML."""
+    frontmatter = yaml.safe_dump(
+        {"type": "folder-readme", "folder": paths.vault_meetings_subdir, "created": created},
+        sort_keys=False,
+        allow_unicode=True,
+    )
+    return load_template("meetings_readme.md.j2").render(frontmatter=frontmatter)
+
+
+def load_template(name: str) -> jinja2.Template:
+    source = importlib.resources.files("murmur.templates").joinpath(name).read_text(encoding="utf-8")
+    environment = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=False)
+    return environment.from_string(source)
+
+
+def link_new_file(tmp_path: Path, final_path: Path, text: str, meeting_id: str) -> None:
+    """AC-9: write a hidden .tmp, hard link it to a name that must not exist yet, then delete the .tmp."""
+    try:
+        with tmp_path.open("w", encoding="utf-8", newline="\n") as tmp_file:
+            tmp_file.write(text)
+        os.link(tmp_path, final_path)
+    except BaseException:
+        # BaseException so Ctrl+C also cleans up. Test: test_ac9_failed_link_leaves_no_tmp_and_no_final_file
+        tmp_path.unlink(missing_ok=True)
+        raise
+    try:
+        tmp_path.unlink()
+    except OSError:
+        # The final file is complete; a later run removes the .tmp (AC-10).
+        logger.warning("note_tmp_not_removed", extra=log_fields(meeting_id))
+
+
+def log_fields(meeting_id: str) -> dict[str, str]:
+    """AC-14: every render log carries only the meeting id and the stage, never a title or file name."""
+    return {"meeting_id": meeting_id, "stage": WRITING_STAGE}

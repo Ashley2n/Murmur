@@ -1,1 +1,1 @@
-"""Packaged note templates for the vault (spec 0005 Feature design)."""
+"""Packaged Jinja templates for the vault note and the meetings README (spec 0005)."""
