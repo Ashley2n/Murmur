@@ -20,6 +20,7 @@ _This file is the ticket list ([ADR-017](../adr.md#adr-017-planning-docs-and-tic
 | 4 | Summarize with OpenRouter (M1.3) | Slice 1: M1 | done |
 | 5 | Render the vault note (M1.4) | Slice 1: M1 | done |
 | 6 | `murmur process` end to end (M1.5) | Slice 1: M1 | in-progress |
+| 17 | Model connections | Slice 1: M1 | in-progress |
 | 7 | Meeting folders and jobs (M1.6) | Slice 1: M1 | in-progress |
 | 8 | Inbox watcher (M1.7) | Slice 1: M1 | in-progress |
 | 9 | Background service (M1.8) | Slice 1: M1 | planned |
@@ -106,6 +107,19 @@ spec [0005](../specs/0005-render-vault-note/index.md) · code in `backend/src/mu
 - [x] Test it: `/test murmur process end to end` (2026-12-15: gap check against AC-1 to AC-11 found no missing automated case; 452 tests pass; AC-11 is manual)
 spec [0006](../specs/0006-murmur-process/index.md) · code in `backend/src/murmur/process.py`, `meeting.py`, `cli.py`
 
+### 17. Model connections · in-progress
+Summarize through the Claude subscription (`claude -p`) by default, and let any OpenAI format service be added in `config.toml`. New 2026-12-15, built before feature 7: 3 of 7 `openrouter/free` summaries failed. Numbered 17 so the other feature numbers stay as they are.
+**Done when:** FR-PRV-01 and FR-PRV-06 pass for `claude_cli`, an OpenAI format section works with no code change, and confidential meetings are still refused for every connection (spec 0007 AC-1 to AC-17).
+- [x] Design it (spec): `/architect model providers` (2026-12-15; subscription is the default with `sonnet`, paid Haiku 5.5 is the manual backup; Sonnet cross check applied)
+- [ ] Build it: `/develop model connections`
+   - [ ] A real summary through the subscription: config fields and rules, `claude_cli` provider, login check, router (AC-1 to AC-5, AC-9, AC-12, AC-13, AC-15, AC-16)
+   - [ ] OpenAI format by config: shared provider, address and key rules, `set-key` (AC-6 to AC-10, AC-12, AC-15)
+   - [ ] Repeat a cut off reply once, prompt version 2 for unclear task owners, SRS and SDD updated (AC-11, AC-14)
+   - [ ] At the Mac: training setting off, real config changed, one note through each connection (AC-17)
+- [ ] Verify it: `/check verify model connections`
+- [ ] Test it: `/test model connections`
+spec [0007](../specs/0007-model-connections/index.md) · decision [ADR-019](../adr.md#adr-019-claude-subscription-is-the-default-summary-connection) · code in `backend/src/murmur/providers/`
+
 ### 7. Meeting folders and jobs (M1.6) · in-progress
 Each input gets `meetings/<meeting_id>/` with `meeting.json`; a FIFO job runs the stages, resumes after a crash and never loses a meeting. Design in SDD §4.3, §9.
 **Done when:** FR-ING-04, FR-ING-05, FR-ING-06, FR-JOB-01 to FR-JOB-05 and NFR-08 (JSON lines logs, no transcript text) pass. FR-JOB-05's click to open waits for M2.
@@ -183,7 +197,6 @@ Confidential meetings run only on the local provider, never fall back to cloud, 
 
 ## Deferred
 M4 (v1.1), kept so the plan stays honest ([PRD](../prd.md) §6).
-- **Claude subscription provider**: `claude -p` as a provider (FR-PRV-06) · needs a decision
 - **Client .docx export to Drive**: FR-OUT-06
 - **History and Export window**: md, docx, pdf export and re-summarize (FR-OUT-07, FR-OUT-08) · needs a decision
 - **More meeting types**: client call, 1:1, interview, lecture prompt files

@@ -194,7 +194,7 @@ Each ADR follows: Context → Decision → Alternatives considered → Consequen
 
 ## ADR-016: OpenRouter and Ollama model choice
 
-**Status**: OpenRouter part Accepted, 2026-11-22 (Ashley, in an `/architect` session, spec [0002](specs/0002-summarize-openrouter/index.md)); deferred until M1 works end to end by [ADR-018](#adr-018-build-m1-on-openrouters-free-models-router), 2026-12-12. Local model part still reserved, needed before M3.
+**Status**: OpenRouter part Accepted, 2026-11-22 (Ashley, in an `/architect` session, spec [0002](specs/0002-summarize-openrouter/index.md)); deferred by [ADR-018](#adr-018-build-m1-on-openrouters-free-models-router), 2026-12-12; now the backup, not the default, by [ADR-019](#adr-019-claude-subscription-is-the-default-summary-connection), 2026-12-15. Local model part still reserved, needed before M3.
 
 **Context**: M1.3 needs a default OpenRouter model for meeting summaries. Budget: under $5/month at ~30 meetings (NFR-09), typically 10k to 30k input tokens and ~1.5k output tokens per meeting. Faithful, factual summaries and reliable JSON matter most. The model lives in config (FR-PRV-02), so this is a default, not a lock in.
 
@@ -222,7 +222,7 @@ Each ADR follows: Context → Decision → Alternatives considered → Consequen
 
 ## ADR-018: Build M1 on OpenRouter's Free Models Router
 
-**Status**: Accepted, 2026-12-12 (Ashley, in a Claude Code session; switch point chosen 2026-12-13). Defers the OpenRouter part of [ADR-016](#adr-016-openrouter-and-ollama-model-choice) until M1 works end to end.
+**Status**: Superseded by [ADR-019](#adr-019-claude-subscription-is-the-default-summary-connection), 2026-12-15. Was Accepted, 2026-12-12 (Ashley, in a Claude Code session; switch point chosen 2026-12-13). Defers the OpenRouter part of [ADR-016](#adr-016-openrouter-and-ollama-model-choice) until M1 works end to end.
 
 **Context**: Features 4 to 9 will send many test summaries while the pipeline is being built. Ashley wants that to cost nothing. OpenRouter offers `openrouter/free`, which picks a free model at random for each request, choosing only from models that support what the request needs ([Free Models Router](https://openrouter.ai/docs/guides/routing/routers/free-router)). The `real_network` test passed with it on 2026-12-12, but took 6 min 44 s; the Haiku run took seconds.
 
@@ -231,3 +231,17 @@ Each ADR follows: Context → Decision → Alternatives considered → Consequen
 **Alternatives considered**: `anthropic/claude-haiku-5.5` now (ADR-016; fixed model and steady JSON, but costs money during the build). `openrouter/auto` (picks paid models per request; cost varies). One fixed `:free` model, such as `meta-llama/llama-3.2-3b-instruct:free` (a model we choose, but it can disappear from the free list; [free variant](https://openrouter.ai/docs/guides/routing/model-variants/free)). Switching when feature 4 is done (Ashley chose M1 end to end instead).
 
 **Consequences**: No cost during the build. Free models are limited to 50 requests a day, or 1000 after buying $10 of credits ([FAQ](https://openrouter.ai/docs/faq)). A different model may answer each time, so summary quality and JSON reliability vary; spec 0002 milestone 3 (JSON repair, corrective turn, retries) carries that load. `Summary.model` records which model answered. A free model's context window may be smaller than `context_tokens = 200000`, so long transcripts can fail until chunking (FR-SUM-03, feature 14). **Privacy**: free providers may log or train on prompts unless training is turned off in [OpenRouter privacy settings](https://openrouter.ai/settings/privacy) ([provider logging](https://openrouter.ai/docs/guides/privacy/provider-logging)). Transcripts hold other people's words, so turn that setting off, and use test recordings rather than client meetings until the switch. Confidential meetings are unaffected: they never reach a cloud provider (ADR-009).
+
+---
+
+## ADR-019: Claude subscription is the default summary connection
+
+**Status**: Accepted, 2026-12-15 (Ashley, in an `/architect` session, spec [0007](specs/0007-model-connections/index.md)). Replaces [ADR-018](#adr-018-build-m1-on-openrouters-free-models-router). Moves `claude_cli` from M4 to M1 ([ADR-008](#adr-008-pluggable-summary-providers-with-health-checks-and-a-fallback-chain)). Takes effect when scope feature 17 is built.
+
+**Context**: `openrouter/free` picks a different model for each request. On 2026-12-15, 3 of 7 summaries were cut off and failed. The Claude subscription passed 4 of 4 on the same recording in 3 to 5 seconds. Feature 9 will run Murmur with nobody watching, so the default has to be dependable.
+
+**Decision**: `claude_cli` with model `sonnet` is the default. OpenRouter with `anthropic/claude-haiku-5.5` (ADR-016) is the backup, switched to by hand until feature 15. Any service that speaks the OpenAI format can be added in `config.toml`. Client meetings may be sent once "allow model improvement" is turned off in Claude's privacy settings. Confidential meetings never go to any of these connections, including a `localhost` address (ADR-009).
+
+**Alternatives considered**: Paid Haiku as the default (no new code, but a new bill and an unused subscription). Keeping `openrouter/free` (not dependable). The direct Claude API (a separate bill for models OpenRouter already offers). Comparison in [spec 0007 rationale](specs/0007-model-connections/rationale.md).
+
+**Consequences**: No extra bill, and summaries in seconds. Summaries now share the Pro plan limits with Ashley's own Claude Code use, and stop if the login lapses or the command changes. With training off, Anthropic keeps the data for 30 days ([data usage](https://code.claude.com/docs/en/data-usage)). Anthropic's terms say plan limits assume ordinary individual use and do not mention personal scripts ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)); if that changes, switch `default` in the config.
