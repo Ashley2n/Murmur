@@ -103,7 +103,7 @@ spec [0005](../specs/0005-render-vault-note/index.md) · code in `backend/src/mu
    - [x] Checks before work, `--confidential` in two layers, provider fail fast, failure messages, Ctrl+C, client rules, reruns (AC-5 to AC-8, AC-10)
    - [ ] At the Mac: a real test recording into the vault, stdout one line (AC-11)
 - [ ] Verify it: `/check verify murmur process end to end`
-- [ ] Test it: `/test murmur process end to end`
+- [x] Test it: `/test murmur process end to end` (2026-12-15: gap check against AC-1 to AC-11 found no missing automated case; 452 tests pass; AC-11 is manual)
 spec [0006](../specs/0006-murmur-process/index.md) · code in `backend/src/murmur/process.py`, `meeting.py`, `cli.py`
 
 ### 7. Meeting folders and jobs (M1.6) · in-progress
